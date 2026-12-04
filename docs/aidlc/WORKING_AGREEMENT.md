@@ -53,7 +53,7 @@ This is a lightweight, solo adaptation of AI-DLC. Follow it for every unit of wo
 3. **Bolt summary & empirical verification:**
    - Agent runs `verify` skill: attaches test execution receipts, checks untampered test hashes, verifies 0 out-of-scope edits, and confirms L40 GPU and Slurm cluster invariants.
    - **Gate D (me):** Interactive checkpoint via `checkpoint_gate`. Option to inspect raw receipts and git diff in `$EDITOR` (`nvim`). Accept bolt and flip status in `UNITS.md`.
-   - **Automatic PR Creation:** Upon Gate D acceptance, agent commits the finalized docs/bolt log, pushes the feature branch (`feat/<unit>`), and creates a GitHub Pull Request via `gh pr create` for human review in the web UI.
+   - **PR Creation (Human-Confirmed):** Upon Gate D acceptance, commit the finalized docs/bolt log locally; push the feature branch (`feat/<unit>`) and create a GitHub Pull Request (`gh pr create`) only after explicit user confirmation.
 
 ### Phase 3: Operations / feedback
 
@@ -105,6 +105,6 @@ Short, concrete, current. A page per unit is plenty. If a doc isn't being read o
 - **Lint/format/type-check commands:**
   - **Go Portal:** `cd portal && go vet ./... && golangci-lint run`
 - **Areas needing extra care:**
-  - **Single NVIDIA L40 (46GB) GPU contention:** vLLM holds ~65% VRAM in `services` namespace; exclusive batch GPU jobs in Slurm (`batch-gpu`) require coordinated vLLM scale-down or time-slicing respect.
+  - **Heterogeneous Dual-GPU Split (ADR 0008):** `ai-sandbox-gpu-vm` (NVIDIA L40, `gpu-role=inference`) is dedicated 100% to central `vllm` in `services`; `ai-sandbox-gpu02` (RTX 3060 Ti, `gpu-role=compute`, `12Gi` memory cap) runs exclusive `slurm-worker-slurmd-gpu-0` (`batch-gpu`, `nvidia.com/gpu: 1`, no time-slicing). Stage 2 hardware probes remain `concurrency = 1` and respect `CLUSTER_GPU_MAINTENANCE`.
   - **Storage & UID/GID isolation:** Interactive pods in `workload` namespace must strictly use scoped `subPath` mounts and non-root `PodSecurityContext` (never expose root `/mnt/storage` or `/mnt/storage/mlflow` to student pods).
   - **Traefik ForwardAuth & NetworkPolicies:** Any new service in `services` namespace requires explicit CNI egress rules from `workload` and Traefik middleware wiring.
