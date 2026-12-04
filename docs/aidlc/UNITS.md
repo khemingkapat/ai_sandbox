@@ -38,7 +38,8 @@ This table tracks completed baseline capabilities and upcoming work packages. Hi
 ## Next up
 
 Candidate bolts for the next **Phase 1: Inception & Plan (Gate A+B)** cycle:
-- **Unit WP13 (Monitoring & Slurm Incident Telemetry):** Epilog webhook (`scripts/slurm_epilog_webhook.sh`) and portal in-memory incident ring buffer.
-- **Unit CI01 (Dual-Path CI/CD Pipeline):** Stage 1 GitHub Cloud static/unit checks + Stage 2 self-hosted in-cluster verification runner (`concurrency: 1`).
 - **Unit WP09-B (Two-Tier LiteLLM Gateway & Student Token Quotas):** LiteLLM proxy in `services` namespace, per-student virtual keys/quotas, dual-model serving on GPU #1, and stateless project router documentation (see `docs/aidlc/decisions/0006-two-tier-llm-routing-and-token-quota.md`).
-- **Unit WP00 (Interactive API & Cluster Documentation Tooling):** Portal OpenAPI/Swagger UI (`swaggo`) + Traefik dashboard & K8s topology tooling.
+- **Unit WP12 (Web Portal Enhancements):** Remaining UI polish (model picker & Slurm integration enhancements) on top of completed `WP12-A` and `WP12-B`.
+- **Unit WP15 (Student Documentation):** Student quickstart, tool catalog, and GPU usage guide.
+- **Unit WP16 (Sysadmin Runbooks):** Cluster bootstrap, backup/restore, and incident playbook.
+- **Unit WP18 (Early Adopter Pilot):** Validation with a real student cohort once `WP12`–`WP16` are complete.
