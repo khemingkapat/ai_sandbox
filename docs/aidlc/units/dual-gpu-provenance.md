@@ -1,7 +1,7 @@
 # Unit: Dual-GPU Split-Responsibility Provenance (`dual-gpu-provenance`)
 
 - **Parent GitHub WP:** #4 / #5 / #9 (ADR 0008 Verification)
-- **Status:** approved
+- **Status:** tests-locked
 - **Exploratory?:** No
 
 ## Decision
@@ -97,7 +97,9 @@ When the NVIDIA L40 (`ai-sandbox-gpu-vm`, `10.35.123.40`) returns from maintenan
    - Trigger `.github/workflows/stage2-cluster-ci.yaml` (`workflow_dispatch`) and confirm `verify-ci-hardware.sh` runs `verify-gpu02.sh`, `verify-llm.sh`, and `verify-dual-gpu-split.sh` cleanly. *(Note: legacy `scripts/test-student-golden-path.sh` still expects ADR 0003 single-L40 `batch-gpu` yield and requires its own ADR 0008 remediation unit before full Stage 2 CI can pass end-to-end.)*
 
 ## Test / Verification Plan (Locked at Gate C)
-*(To be populated at Gate C)*
+- **Locked Test File:** `scripts/test-verify-dual-gpu-split.sh` (SHA-256 locked in `.aidlc/gate_c_dual-gpu-provenance.manifest`)
+- **Offline Command:** `bash scripts/test-verify-dual-gpu-split.sh`
+- **Syntax Check:** `bash -n scripts/*.sh`
 
 ## Bolt Log (Updated at Gate D)
 *(To be populated at Gate D)*
