@@ -610,9 +610,16 @@ func indexPage(c echo.Context) error {
 	// Generate 30-day inference token for student API access
 	inferenceToken, _ := makeInferenceToken(username)
 
+	role := "student"
+	if uCtx, ok := c.Get("unified_user").(*UnifiedUserContext); ok && uCtx != nil {
+		role = NormalizeRole(uCtx.Role)
+	}
+
 	return c.Render(http.StatusOK, "index.html", map[string]interface{}{
 		"username":        username,
 		"project":         project,
+		"role":            role,
+		"is_staff":        RoleLevel(role) >= 2,
 		"apps":            apps,
 		"expires_in":      expiresIn,
 		"inference_token": inferenceToken,
@@ -687,24 +694,39 @@ func apiClusterStatus(c echo.Context) error {
 		}
 	}
 
-	// 2. Fetch Nodes for Resource counts
-	nodesTotal := 0
-	nodesFree := 0
+	// 2. Fetch Nodes for Resource counts (split schedulable CPU vs GPU nodes; skip unpartitioned EXTERNAL nodes)
+	cpuNodesTotal := 0
+	cpuNodesFree := 0
+	gpuNodesTotal := 0
+	gpuNodesFree := 0
 	nodeList := &types.V0042NodeList{}
 	if err := slurmClient.List(context.Background(), nodeList); err == nil {
-		nodesTotal = len(nodeList.Items)
 		for _, n := range nodeList.Items {
-			stateSet := n.GetStateAsSet()
-			if stateSet.Has(api.V0042NodeStateIDLE) {
-				nodesFree++
+			if n.Partitions == nil || len(*n.Partitions) == 0 {
+				continue
+			}
+			isIdle := n.GetStateAsSet().Has(api.V0042NodeStateIDLE)
+			gres := strings.ToLower(ptr.Deref(n.Gres, ""))
+			if strings.Contains(gres, "gpu") {
+				gpuNodesTotal++
+				if isIdle {
+					gpuNodesFree++
+				}
+			} else {
+				cpuNodesTotal++
+				if isIdle {
+					cpuNodesFree++
+				}
 			}
 		}
 	}
 
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"active_jobs":     activeJobs,
-		"cpu_nodes_total": nodesTotal,
-		"cpu_nodes_free":  nodesFree,
+		"cpu_nodes_total": cpuNodesTotal,
+		"cpu_nodes_free":  cpuNodesFree,
+		"gpu_nodes_total": gpuNodesTotal,
+		"gpu_nodes_free":  gpuNodesFree,
 		"queue_depth":     queueDepth,
 	})
 }

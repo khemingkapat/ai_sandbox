@@ -543,6 +543,10 @@
       <div id="cpu-nodes-val" style="font-size: 24px; font-weight: 700; font-family: var(--sans);">0 / 0</div>
     </div>
     <div class="status-card" style="border: 1px solid var(--border); background: var(--surface); padding: 20px; border-radius: 2px;">
+      <div class="section-label" style="margin-bottom: 8px;">GPU Nodes (Free/Total)</div>
+      <div id="gpu-nodes-val" style="font-size: 24px; font-weight: 700; font-family: var(--sans); color: var(--accent);">0 / 0</div>
+    </div>
+    <div class="status-card" style="border: 1px solid var(--border); background: var(--surface); padding: 20px; border-radius: 2px;">
       <div class="section-label" style="margin-bottom: 8px;">Queue Depth</div>
       <div id="queue-depth-val" style="font-size: 24px; font-weight: 700; font-family: var(--sans); color: var(--warn);">0</div>
     </div>
@@ -550,7 +554,7 @@
 
   <!-- Curriculum Labs Section (WP12-B) -->
   <section class="labs-section" style="margin-bottom: 40px;">
-    <div class="section-label">// Curriculum Labs (Read-Only Mount &amp; Clone)</div>
+    <div class="section-label">{{ if .is_staff }}// Curriculum Labs (Read-Write Authoring){{ else }}// Curriculum Labs (Read-Only Mount &amp; Clone){{ end }}</div>
     <div id="curriculum-labs-list" style="border: 1px solid var(--border); background: var(--surface); border-radius: 2px;">
       <div style="padding: 20px; color: var(--text-dim); font-size: 13px;">Loading curriculum labs...</div>
     </div>
@@ -699,6 +703,7 @@
         const data = await resp.json();
         document.getElementById('active-jobs-val').textContent = data.active_jobs;
         document.getElementById('cpu-nodes-val').textContent = `${data.cpu_nodes_free} / ${data.cpu_nodes_total}`;
+        document.getElementById('gpu-nodes-val').textContent = `${data.gpu_nodes_free ?? 0} / ${data.gpu_nodes_total ?? 0}`;
         document.getElementById('queue-depth-val').textContent = data.queue_depth;
       }
     } catch (e) { console.error("Cluster poll failed", e); }
@@ -1067,6 +1072,8 @@
         container.innerHTML = '<div style="padding: 20px; color: var(--text-dim); font-size: 13px;">No curriculum labs found in /mnt/storage/labs.</div>';
         return;
       }
+      const isStaff = {{ if .is_staff }}true{{ else }}false{{ end }};
+      const openLabel = isStaff ? '→ Open (RW)' : '→ Open (RO)';
       container.innerHTML = labs.map(lab => {
         const modBadge = lab.module ? `<span style="font-size: 11px; color: var(--accent); margin-right: 8px;">[${escapeHtml(lab.module)}]</span>` : '';
         const encodedPath = encodeURIComponent(lab.path);
@@ -1078,7 +1085,7 @@
             </div>
             <div style="display: flex; gap: 8px; align-items: center;">
               <button class="btn-secondary" onclick="cloneLab('${encodedPath}')">Clone to my_labs/</button>
-              <a class="btn-launch" style="text-decoration: none; display: inline-flex; align-items: center;" href="/launch?lab=${encodedPath}" target="_blank" rel="noopener">→ Open (RO)</a>
+              <a class="btn-launch" style="text-decoration: none; display: inline-flex; align-items: center;" href="/launch?lab=${encodedPath}" target="_blank" rel="noopener">${openLabel}</a>
             </div>
           </div>
         `;
