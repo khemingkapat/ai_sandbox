@@ -20,10 +20,15 @@ DUAL_GPU_BURST_COUNT="${DUAL_GPU_BURST_COUNT:-4}"
 JOB1_ID=""
 JOB2_ID=""
 JOB_OUT="/mnt/storage/scratch/dual-gpu-burn-$$.out"
+burst_dir=""
 
 cleanup() {
   local exit_code=$?
+  trap - EXIT INT TERM
   set +e
+  if [ -n "$burst_dir" ] && [ -d "$burst_dir" ]; then
+    rm -rf "$burst_dir" >/dev/null 2>&1 || true
+  fi
   if [ -n "$JOB1_ID" ]; then
     kubectl exec -n slurm slurm-controller-0 -c slurmctld -- scancel "$JOB1_ID" >/dev/null 2>&1 || true
   fi
@@ -91,7 +96,7 @@ vllm_node=$(kubectl get pod "$vllm_pod" -n services -o jsonpath='{.spec.nodeName
 [ "$vllm_node" = "ai-sandbox-gpu-vm" ] || fail "vllm pod $vllm_pod scheduled on '$vllm_node' (expected 'ai-sandbox-gpu-vm')"
 echo "  ✅ vllm pod $vllm_pod is Running & ready=true on ai-sandbox-gpu-vm."
 
-portal_ready=$(kubectl get deploy hpc-portal -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
+portal_ready=$(kubectl get deploy hpc-portal -n slurm -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
 if [ -z "$portal_ready" ] || [ "$portal_ready" -lt 1 ]; then
   fail "deploy/hpc-portal readyReplicas='${portal_ready:-0}' (expected >= 1)"
 fi
@@ -149,8 +154,8 @@ echo "  ✅ No external-node=true on ai-sandbox-gpu02; batch-gpu reports only: $
 # ------------------------------------------------------------------------------
 echo "⚡ [2/3] Proof 2: Simultaneous dual-load provenance (L40 vLLM + RTX 3060 Ti batch-gpu)..."
 
-models_json=$(kubectl exec deploy/hpc-portal -c portal -- curl -sf http://vllm-service.services.svc.cluster.local:8000/v1/models 2>/dev/null || true)
-served_model=$(echo "$models_json" | sed -nE 's/.*"id"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p' | head -n1)
+models_json=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -sf http://vllm-service.services.svc.cluster.local:8000/v1/models 2>/dev/null || true)
+served_model=$(echo "$models_json" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
 [ -n "$served_model" ] || fail "Failed to discover served model from vllm /v1/models (response: ${models_json:-empty})"
 echo "  ✅ Discovered vLLM served model: $served_model"
 
@@ -182,7 +187,7 @@ echo "$l40_model" | grep -qi "L40" || fail "Inference GPU model '$l40_model' doe
 echo "  ✅ Inference GPU (vLLM): UUID=$l40_uuid | Model=$l40_model"
 
 job1_wrap="nvidia-smi --query-gpu=uuid,name --format=csv,noheader; python3 -c 'import ctypes, time; ctypes.CDLL(\"libcuda.so.1\").cuInit(0); time.sleep(${DUAL_GPU_HOLD_SEC})' 2>/dev/null || sleep ${DUAL_GPU_HOLD_SEC}"
-JOB1_ID=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- sbatch --parsable --partition=batch-gpu --gres=gpu:1 --time=00:02:00 --output="$JOB_OUT" --wrap="$job1_wrap" 2>/dev/null | tr -d '[:space:]')
+JOB1_ID=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- sbatch --parsable --partition=batch-gpu --gres=gpu:1 --time=00:02:00 --output="$JOB_OUT" --wrap="$job1_wrap" 2>/dev/null | tr -d '[:space:]' || true)
 [ -n "$JOB1_ID" ] || fail "Failed to submit Slurm Job #1"
 echo "  ▶️  Submitted Slurm Job #1 (ID=$JOB1_ID) to hold RTX 3060 Ti for ${DUAL_GPU_HOLD_SEC}s..."
 
@@ -214,7 +219,7 @@ echo "$compute_model" | grep -qi "3060 Ti" || fail "Compute GPU model '$compute_
 [ "$l40_uuid" != "$compute_uuid" ] || fail "UUID collision! Inference and Compute both reported $l40_uuid"
 echo "  ✅ Compute GPU (Slurm Job #$JOB1_ID): UUID=$compute_uuid | Model=$compute_model"
 
-JOB2_ID=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- sbatch --parsable --partition=batch-gpu --gres=gpu:1 --time=00:01:00 --output=/dev/null --wrap="sleep 5" 2>/dev/null | tr -d '[:space:]')
+JOB2_ID=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- sbatch --parsable --partition=batch-gpu --gres=gpu:1 --time=00:01:00 --output=/dev/null --wrap="sleep 5" 2>/dev/null | tr -d '[:space:]' || true)
 [ -n "$JOB2_ID" ] || fail "Failed to submit Slurm Job #2"
 echo "  ▶️  Submitted Slurm Job #2 (ID=$JOB2_ID) while Job #1 holds RTX 3060 Ti..."
 
@@ -225,7 +230,7 @@ payload="{\"model\":\"${served_model}\",\"messages\":[{\"role\":\"user\",\"conte
 for i in $(seq 1 "$DUAL_GPU_BURST_COUNT"); do
   (
     t_start=$(date +%s)
-    raw_out=$(kubectl exec deploy/hpc-portal -c portal -- curl -s -o /dev/null -w "\n%{http_code}" \
+    raw_out=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -o /dev/null -w "\n%{http_code}" \
       -X POST http://vllm-service.services.svc.cluster.local:8000/v1/chat/completions \
       -H "Content-Type: application/json" \
       -d "$payload" 2>/dev/null || echo "000")
@@ -274,6 +279,8 @@ for check_idx in $(seq 1 "$DUAL_GPU_PENDING_CHECKS"); do
   j2_info=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- squeue -h -j "$JOB2_ID" -o "%T|%R" 2>/dev/null | tr -d '[:space:]' || true)
   j2_state=$(echo "$j2_info" | cut -d'|' -f1)
   j2_reason=$(echo "$j2_info" | cut -d'|' -f2)
+  j2_reason="${j2_reason#(}"
+  j2_reason="${j2_reason%)}"
   [ "$j2_state" = "PENDING" ] || fail "Job #2 ($JOB2_ID) check $check_idx/$DUAL_GPU_PENDING_CHECKS: state='$j2_state' (expected 'PENDING')"
   [ "$j2_reason" = "Resources" ] || fail "Job #2 ($JOB2_ID) check $check_idx/$DUAL_GPU_PENDING_CHECKS: reason='$j2_reason' (expected 'Resources')"
 
