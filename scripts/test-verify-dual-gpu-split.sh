@@ -859,7 +859,7 @@ echo "==========================================================================
 run_probe_case "ac1_happy_path" "happy" 0 "L40" "false" || true
 # Also verify 3060 Ti appears in happy path
 if [ -f "${TMP_DIR}/state_ac1_happy_path/trace.log" ]; then
-  if ! MOCK_SCENARIO="happy" MOCK_STATE_DIR="${TMP_DIR}/state_ac1_happy_path" bash "$TARGET_PROBE" 2>&1 | grep -q "3060 Ti"; then
+  if ! MOCK_SCENARIO="happy" MOCK_STATE_DIR="${TMP_DIR}/state_ac1_happy_path" bash "$TARGET_PROBE" 2>&1 | grep -F "3060 Ti" >/dev/null; then
     echo "❌ FAIL [ac1_3060ti_output]: happy path output missing '3060 Ti'"
     FAIL_COUNT=$((FAIL_COUNT + 1))
   else
