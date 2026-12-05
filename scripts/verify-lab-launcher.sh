@@ -56,23 +56,23 @@ print(f"{hdr}.{pld}.{sig}")
 PY
 }
 
-# 1. Verify /mnt/storage/labs exists with per-lab folder 01_hello_sandbox/01_hello_sandbox.ipynb and 2775 / GID 2999
+# 1. Verify /mnt/storage/labs exists with per-lab folder 01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb and 2775 / GID 2999
 LABS_STAT=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- stat -c "%a:%g" /mnt/storage/labs 2>/dev/null || echo "missing")
-LAB_FILE_OK=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- test -f /mnt/storage/labs/01_hello_sandbox/01_hello_sandbox.ipynb && echo "ok" || echo "missing")
+LAB_FILE_OK=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- test -f /mnt/storage/labs/01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb && echo "ok" || echo "missing")
 if [ "${LABS_STAT}" = "2775:2999" ] && [ "${LAB_FILE_OK}" = "ok" ]; then
-  report_check "/mnt/storage/labs seeded with 01_hello_sandbox/01_hello_sandbox.ipynb (mode 2775, GID 2999)" 0
+  report_check "/mnt/storage/labs seeded with 01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb (mode 2775, GID 2999)" 0
 else
-  report_check "/mnt/storage/labs seeded with 01_hello_sandbox/01_hello_sandbox.ipynb (mode 2775, GID 2999)" 1 "stat=${LABS_STAT}, file=${LAB_FILE_OK}"
+  report_check "/mnt/storage/labs seeded with 01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb (mode 2775, GID 2999)" 1 "stat=${LABS_STAT}, file=${LAB_FILE_OK}"
 fi
 
 STUDENT_JWT=$(mint_jwt "user1" "student")
 
-# 2. Verify GET /api/labs dynamically lists starter notebooks
+# 2. Verify GET /api/labs dynamically lists all 10 starter notebooks
 LABS_JSON=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -H "Authorization: Bearer ${STUDENT_JWT}" http://127.0.0.1:8080/api/labs 2>/dev/null || echo "")
-if echo "${LABS_JSON}" | grep -q "01_hello_sandbox/01_hello_sandbox.ipynb"; then
-  report_check "GET /api/labs dynamically returns 01_hello_sandbox/01_hello_sandbox.ipynb" 0
+if echo "${LABS_JSON}" | grep -q "01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb" && echo "${LABS_JSON}" | grep -q "10_custom_lora_model_serving/10_custom_lora_model_serving.ipynb"; then
+  report_check "GET /api/labs dynamically returns 01..10 curriculum modules" 0
 else
-  report_check "GET /api/labs dynamically returns 01_hello_sandbox/01_hello_sandbox.ipynb" 1 "body=${LABS_JSON}"
+  report_check "GET /api/labs dynamically returns 01..10 curriculum modules" 1 "body=${LABS_JSON}"
 fi
 
 # 3. Verify path traversal rejection on GET /launch
@@ -83,15 +83,15 @@ else
   report_check "GET /launch?lab=../../etc/passwd rejected with 400 Bad Request" 1 "Got HTTP ${TRAVERSAL_CODE}"
 fi
 
-# 4. Verify student GET /launch?lab=01_hello_sandbox/01_hello_sandbox.ipynb spawns/reuses pod and redirects 302
-LAUNCH_HEADERS=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -i -H "Authorization: Bearer ${STUDENT_JWT}" "http://127.0.0.1:8080/launch?lab=01_hello_sandbox/01_hello_sandbox.ipynb" 2>/dev/null || echo "")
+# 4. Verify student GET /launch?lab=01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb spawns/reuses pod and redirects 302
+LAUNCH_HEADERS=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -i -H "Authorization: Bearer ${STUDENT_JWT}" "http://127.0.0.1:8080/launch?lab=01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb" 2>/dev/null || echo "")
 LAUNCH_CODE=$(echo "${LAUNCH_HEADERS}" | awk 'NR==1 {print $2}')
 LAUNCH_LOC=$(echo "${LAUNCH_HEADERS}" | grep -i "^Location:" | awk '{print $2}' | tr -d '\r')
-if [ "${LAUNCH_CODE}" = "302" ] && echo "${LAUNCH_LOC}" | grep -qE "^/user1/jupyterlab/[0-9]+/lab/tree/labs/01_hello_sandbox/01_hello_sandbox\.ipynb$"; then
+if [ "${LAUNCH_CODE}" = "302" ] && echo "${LAUNCH_LOC}" | grep -qE "^/user1/jupyterlab/[0-9]+/lab/tree/labs/01_storage_tiers_and_isolation/01_storage_tiers_and_isolation\.ipynb$"; then
   SPAWNED_SESSION_ID=$(echo "${LAUNCH_LOC}" | sed -E 's|^/user1/jupyterlab/([0-9]+)/.*|\1|')
-  report_check "GET /launch?lab=01_hello_sandbox/01_hello_sandbox.ipynb returns 302 -> ${LAUNCH_LOC}" 0
+  report_check "GET /launch?lab=01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb returns 302 -> ${LAUNCH_LOC}" 0
 else
-  report_check "GET /launch?lab=01_hello_sandbox/01_hello_sandbox.ipynb returns 302 -> /user1/jupyterlab/<id>/lab/tree/labs/01_hello_sandbox/01_hello_sandbox.ipynb" 1 "code=${LAUNCH_CODE}, loc=${LAUNCH_LOC}"
+  report_check "GET /launch?lab=01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb returns 302 -> /user1/jupyterlab/<id>/lab/tree/labs/01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb" 1 "code=${LAUNCH_CODE}, loc=${LAUNCH_LOC}"
 fi
 
 # 5. Verify student pod mounts labs ReadOnly and kernel rejects writes with EROFS
@@ -107,13 +107,13 @@ else
   report_check "Student pod mounts labs ReadOnly=true and blocks writes" 1 "No session pod spawned"
 fi
 
-# 6. Verify POST /api/labs/clone copies lab folder into writable my_labs/
-CLONE_RESP=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${STUDENT_JWT}" -H "Content-Type: application/json" -d '{"lab":"01_hello_sandbox/01_hello_sandbox.ipynb"}' http://127.0.0.1:8080/api/labs/clone 2>/dev/null || echo "")
+# 6. Verify POST /api/labs/clone copies lab folder (including sibling scripts) into writable my_labs/
+CLONE_RESP=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -s -w "\n%{http_code}" -X POST -H "Authorization: Bearer ${STUDENT_JWT}" -H "Content-Type: application/json" -d '{"lab":"06_batch_gpu_training_mlflow/06_batch_gpu_training_mlflow.ipynb"}' http://127.0.0.1:8080/api/labs/clone 2>/dev/null || echo "")
 CLONE_CODE=$(echo "${CLONE_RESP}" | tail -n1)
 if [ "${CLONE_CODE}" = "200" ] && echo "${CLONE_RESP}" | grep -q "my_labs/"; then
-  report_check "POST /api/labs/clone copies lab to writable my_labs/ (HTTP 200)" 0
+  report_check "POST /api/labs/clone copies lab module folder to writable my_labs/ (HTTP 200)" 0
 else
-  report_check "POST /api/labs/clone copies lab to writable my_labs/ (HTTP 200)" 1 "code=${CLONE_CODE}, body=${CLONE_RESP}"
+  report_check "POST /api/labs/clone copies lab module folder to writable my_labs/ (HTTP 200)" 1 "code=${CLONE_CODE}, body=${CLONE_RESP}"
 fi
 
 echo "=== Summary: ${PASS_COUNT}/${TOTAL_COUNT} checks passed ==="

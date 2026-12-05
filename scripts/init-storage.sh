@@ -52,8 +52,15 @@ TEMPLATE_DIR="$SCRIPT_DIR/../templates/projects/project1"
 if [ -d "$TEMPLATE_DIR" ]; then
     cp -rn "$TEMPLATE_DIR"/* "$STORAGE_ROOT/projects/project1/" 2>/dev/null || cp -r "$TEMPLATE_DIR"/* "$STORAGE_ROOT/projects/project1/" 2>/dev/null || true
     if [ -d "$TEMPLATE_DIR/starter_labs" ]; then
-        # Place each starter lab in its own subfolder under /mnt/storage/labs/<stem>/
-        # so JupyterLab opens an isolated folder per lab rather than listing all 5 together.
+        # Place each starter lab module folder under /mnt/storage/labs/<stem>/
+        # so JupyterLab opens an isolated folder per lab and cloning includes sibling scripts.
+        for mod_dir in "$TEMPLATE_DIR/starter_labs"/*/; do
+            [ -d "$mod_dir" ] || continue
+            stem="$(basename "$mod_dir")"
+            mkdir -p "$STORAGE_ROOT/labs/$stem"
+            cp -rn "$mod_dir"/. "$STORAGE_ROOT/labs/$stem/" 2>/dev/null || cp -r "$mod_dir"/. "$STORAGE_ROOT/labs/$stem/" 2>/dev/null || true
+        done
+        # Fallback for any standalone flat notebooks
         for nb in "$TEMPLATE_DIR/starter_labs"/*.ipynb; do
             [ -f "$nb" ] || continue
             stem="$(basename "$nb" .ipynb)"

@@ -80,11 +80,16 @@ fi
 # ------------------------------------------------------------------------------
 echo -e "${BLUE}▶ [2/10] Checking Canonical Starter Notebooks in templates/...${NC}"
 REQUIRED_NOTEBOOKS=(
-    "01_hello_sandbox.ipynb"
-    "02_data_processing_polars.ipynb"
-    "03_experiment_tracking_mlflow.ipynb"
-    "04_llm_inference_and_rag.ipynb"
-    "05_gpu_lora_finetuning.ipynb"
+    "01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb"
+    "02_containers_and_package_hygiene/02_containers_and_package_hygiene.ipynb"
+    "03_interactive_workspaces_portal/03_interactive_workspaces_portal.ipynb"
+    "04_interactive_cli_and_slurm_interface/04_interactive_cli_and_slurm_interface.ipynb"
+    "05_batch_cpu_polars_dask_etl/05_batch_cpu_polars_dask_etl.ipynb"
+    "06_batch_gpu_training_mlflow/06_batch_gpu_training_mlflow.ipynb"
+    "07_job_lifecycle_and_troubleshooting/07_job_lifecycle_and_troubleshooting.ipynb"
+    "08_central_vllm_qdrant_rag/08_central_vllm_qdrant_rag.ipynb"
+    "09_peft_qlora_finetuning/09_peft_qlora_finetuning.ipynb"
+    "10_custom_lora_model_serving/10_custom_lora_model_serving.ipynb"
 )
 
 MISSING_TEMPLATES=0
@@ -95,7 +100,7 @@ for nb in "${REQUIRED_NOTEBOOKS[@]}"; do
 done
 
 if [ "$MISSING_TEMPLATES" -eq 0 ]; then
-    report_pass "Canonical Starter Notebooks Present" "All 5 notebooks exist in templates/projects/project1/starter_labs/"
+    report_pass "Canonical Starter Notebooks Present" "All 10 module notebooks exist in templates/projects/project1/starter_labs/"
 else
     report_fail "Canonical Starter Notebooks Present" "Missing $MISSING_TEMPLATES notebook(s) in templates/"
 fi
@@ -107,10 +112,10 @@ echo -e "${BLUE}▶ [3/10] Checking Seeded Notebooks in /mnt/storage/projects/pr
 STORAGE_CHECK=$(kubectl -n slurm exec deploy/hpc-portal -c portal -- stat -c "%u:%g:%a" /mnt/storage/projects/project1/starter_labs 2>/dev/null || echo "")
 SEEDED_COUNT=$(kubectl -n slurm exec deploy/hpc-portal -c portal -- find /mnt/storage/projects/project1/starter_labs -name "*.ipynb" 2>/dev/null | wc -l || echo "0")
 
-if [ "$STORAGE_CHECK" == "1001:2001:2770" ] && [ "$SEEDED_COUNT" -ge 5 ]; then
+if [ "$STORAGE_CHECK" == "1001:2001:2770" ] && [ "$SEEDED_COUNT" -ge 10 ]; then
     report_pass "Seeded Storage Layout & Permissions" "ownership=1001:2001, mode=2770, notebooks=$SEEDED_COUNT"
 else
-    report_fail "Seeded Storage Layout & Permissions" "stat=${STORAGE_CHECK:-none}, notebooks=${SEEDED_COUNT:-0} (expected 1001:2001:2770 and >= 5 notebooks)"
+    report_fail "Seeded Storage Layout & Permissions" "stat=${STORAGE_CHECK:-none}, notebooks=${SEEDED_COUNT:-0} (expected 1001:2001:2770 and >= 10 notebooks)"
 fi
 
 # ------------------------------------------------------------------------------
@@ -269,84 +274,24 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# 6. Headless Execution: Lab 01 (Hello Sandbox)
+# 6. Headless Execution: All 10 Curriculum Modules
 # ------------------------------------------------------------------------------
-echo -e "${BLUE}▶ [6/10] Executing Lab 01 (01_hello_sandbox.ipynb)...${NC}"
-LAB1_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
-    --to notebook --execute \
-    --output-dir=/mnt/storage/scratch \
-    --output=exec_01.ipynb \
-    /mnt/storage/projects/project1/starter_labs/01_hello_sandbox.ipynb 2>&1 || true)
-
-if echo "$LAB1_OUT" | grep -qi "Writing.*exec_01.ipynb"; then
-    report_pass "Lab 01 Execution" "Sandbox orientation & Slurm job generation passed"
-else
-    report_fail "Lab 01 Execution" "Output: $LAB1_OUT"
-fi
-
-# ------------------------------------------------------------------------------
-# 7. Headless Execution: Lab 02 (Polars & Dask ETL)
-# ------------------------------------------------------------------------------
-echo -e "${BLUE}▶ [7/10] Executing Lab 02 (02_data_processing_polars.ipynb)...${NC}"
-LAB2_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
-    --to notebook --execute \
-    --output-dir=/mnt/storage/scratch \
-    --output=exec_02.ipynb \
-    /mnt/storage/projects/project1/starter_labs/02_data_processing_polars.ipynb 2>&1 || true)
-
-if echo "$LAB2_OUT" | grep -qi "Writing.*exec_02.ipynb"; then
-    report_pass "Lab 02 Execution" "Polars & Dask ETL streamed from datasets and wrote Parquet to scratch"
-else
-    report_fail "Lab 02 Execution" "Output: $LAB2_OUT"
-fi
-
-# ------------------------------------------------------------------------------
-# 8. Headless Execution: Lab 03 (MLflow Experiment Tracking)
-# ------------------------------------------------------------------------------
-echo -e "${BLUE}▶ [8/10] Executing Lab 03 (03_experiment_tracking_mlflow.ipynb)...${NC}"
-LAB3_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
-    --to notebook --execute \
-    --output-dir=/mnt/storage/scratch \
-    --output=exec_03.ipynb \
-    /mnt/storage/projects/project1/starter_labs/03_experiment_tracking_mlflow.ipynb 2>&1 || true)
-
-if echo "$LAB3_OUT" | grep -qi "Writing.*exec_03.ipynb"; then
-    report_pass "Lab 03 Execution" "Logged run, metrics, and model artifact to live MLflow"
-else
-    report_fail "Lab 03 Execution" "Output: $LAB3_OUT"
-fi
-
-# ------------------------------------------------------------------------------
-# 9. Headless Execution: Lab 04 (LlamaIndex + Qdrant RAG)
-# ------------------------------------------------------------------------------
-echo -e "${BLUE}▶ [9/10] Executing Lab 04 (04_llm_inference_and_rag.ipynb)...${NC}"
-LAB4_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
-    --to notebook --execute \
-    --output-dir=/mnt/storage/scratch \
-    --output=exec_04.ipynb \
-    /mnt/storage/projects/project1/starter_labs/04_llm_inference_and_rag.ipynb 2>&1 || true)
-
-if echo "$LAB4_OUT" | grep -qi "Writing.*exec_04.ipynb"; then
-    report_pass "Lab 04 Execution" "Indexed and queried vectors in live central Qdrant"
-else
-    report_fail "Lab 04 Execution" "Output: $LAB4_OUT"
-fi
-
-# ------------------------------------------------------------------------------
-# 10. Headless Execution: Lab 05 (PyTorch PEFT LoRA Fine-Tuning)
-# ------------------------------------------------------------------------------
-echo -e "${BLUE}▶ [10/10] Executing Lab 05 (05_gpu_lora_finetuning.ipynb)...${NC}"
-LAB5_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
-    --to notebook --execute \
-    --output-dir=/mnt/storage/scratch \
-    --output=exec_05.ipynb \
-    /mnt/storage/projects/project1/starter_labs/05_gpu_lora_finetuning.ipynb 2>&1 || true)
-
-if echo "$LAB5_OUT" | grep -qi "Writing.*exec_05.ipynb"; then
-    report_pass "Lab 05 Execution" "LoRA adapter injected, trained, and logged to live MLflow"
-else
-    report_fail "Lab 05 Execution" "Output: $LAB5_OUT"
-fi
+echo -e "${BLUE}▶ [6/10] Executing all 10 curriculum notebooks headlessly...${NC}"
+EXEC_FAIL=0
+for nb in "${REQUIRED_NOTEBOOKS[@]}"; do
+    stem="$(basename "$nb" .ipynb)"
+    NB_OUT=$(kubectl -n workload exec "$VERIFY_POD" -c probe -- jupyter nbconvert \
+        --to notebook --execute \
+        --output-dir=/mnt/storage/scratch \
+        --output="exec_${stem}.ipynb" \
+        "/mnt/storage/projects/project1/starter_labs/$nb" 2>&1 || true)
+    if echo "$NB_OUT" | grep -qi "Writing.*exec_${stem}.ipynb"; then
+        report_pass "Module Execution ($stem)" "Headless execution passed"
+    else
+        report_fail "Module Execution ($stem)" "Output: $NB_OUT"
+        EXEC_FAIL=$((EXEC_FAIL + 1))
+    fi
+done
 
 # Clean up scratch temporary output notebooks
 kubectl -n workload exec "$VERIFY_POD" -c probe -- rm -f /mnt/storage/scratch/exec_*.ipynb >/dev/null 2>&1 || true
