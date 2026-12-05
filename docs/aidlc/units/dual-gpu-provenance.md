@@ -1,7 +1,7 @@
 # Unit: Dual-GPU Split-Responsibility Provenance (`dual-gpu-provenance`)
 
 - **Parent GitHub WP:** #4 / #5 / #9 (ADR 0008 Verification)
-- **Status:** tests-locked
+- **Status:** done
 - **Exploratory?:** No
 
 ## Decision
@@ -102,4 +102,5 @@ When the NVIDIA L40 (`ai-sandbox-gpu-vm`, `10.35.123.40`) returns from maintenan
 - **Syntax Check:** `bash -n scripts/*.sh`
 
 ## Bolt Log (Updated at Gate D)
-*(To be populated at Gate D)*
+- **2026-12-05:** Gate A+B spec approved (`7315985`); Gate C test harness SHA-256 locked (`6f3fd5d`); `verify-dual-gpu-split.sh` + `verify-ci-hardware.sh` implemented (`cdc0e56`); Gate D live-cluster audit blockers fixed (`25604d7`).
+- **Verification:** `bash -n scripts/*.sh` exit `0`; `bash scripts/test-verify-dual-gpu-split.sh` **11/11 passed**; `check-gate-d.py` `"ok": true`; `pro` Result Auditor verdict **🟢 CLEAN**. Live-cluster run deferred until `ai-sandbox-gpu-vm` (L40) returns from maintenance and `slurm-worker-slurmd-gpu-0` is restored.
