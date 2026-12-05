@@ -50,9 +50,14 @@ def discover_labs(labs_dir: Path) -> list[str]:
         return []
     found = []
     for p in sorted(labs_dir.rglob("*.ipynb")):
-        if any(part.startswith(".") for part in p.relative_to(labs_dir).parts):
+        rel = p.relative_to(labs_dir)
+        if any(part.startswith(".") for part in rel.parts):
             continue
-        found.append(p.relative_to(labs_dir).as_posix())
+        if len(rel.parts) == 1:
+            # Starter labs are seeded into per-lab subfolders under /mnt/storage/labs/<stem>/
+            found.append(f"{p.stem}/{p.name}")
+        else:
+            found.append(rel.as_posix())
     return found
 
 
