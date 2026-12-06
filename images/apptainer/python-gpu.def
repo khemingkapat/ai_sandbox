@@ -1,5 +1,5 @@
 Bootstrap: docker
-From: pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
+From: pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
 
 %labels
     Author AI-Sandbox
@@ -15,12 +15,11 @@ From: pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
 
     pip install --no-cache-dir --upgrade pip
     pip install --no-cache-dir \
-        torchvision \
-        transformers \
-        datasets \
-        peft \
-        bitsandbytes \
-        accelerate \
+        "transformers>=4.46,<5.0" \
+        "datasets>=3.0,<4.0" \
+        "peft>=0.13,<1.0" \
+        "bitsandbytes>=0.44,<1.0" \
+        "accelerate>=1.0,<2.0" \
         mlflow \
         pyarrow \
         openai \
