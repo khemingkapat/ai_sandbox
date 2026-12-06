@@ -4,10 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -64,7 +66,7 @@ func getUniversitySecret() []byte {
 	if secretStr != "" {
 		return []byte(secretStr)
 	}
-	key, err := readSlurmKey()
+	key, err := loadSlurmKey()
 	if err == nil && len(key) > 0 {
 		return key
 	}
@@ -288,7 +290,7 @@ func (app *AppServer) handleAuthVerify(c echo.Context) error {
 	userCtx, err := app.jwtVerifier.VerifyUnifiedToken(tokenStr)
 	if err != nil {
 		// Fallback check for Slurm session token
-		if slurmKey, kErr := readSlurmKey(); kErr == nil && len(slurmKey) > 0 {
+		if slurmKey, kErr := loadSlurmKey(); kErr == nil && len(slurmKey) > 0 {
 			stk, pErr := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
 				return slurmKey, nil
 			})
@@ -782,7 +784,10 @@ func checkQuota(workspace string) error {
 	return nil
 }
 
-// submitJob handles the submission of both batch and interactive applications.
+var validSlurmKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
+
+// submitJob handles the submission of both batch and interactive applications,
+// supporting either app_id (manifest mode) or workspace-confined script_path (.slurm/.sbatch).
 func submitJob(c echo.Context) error {
 	userToken := c.Get("user").(*jwt.Token)
 	claims := userToken.Claims.(jwt.MapClaims)
@@ -790,60 +795,351 @@ func submitJob(c echo.Context) error {
 	project := claims["prj"].(string)
 	tokenString := userToken.Raw
 
-	appID := c.FormValue("app_id")
-
-	// Find the targeted AppManifest
-	apps := scanApps(project)
-	var targetApp *AppManifest
-	for _, app := range apps {
-		if app.ID == appID {
-			targetApp = &app
-			break
-		}
+	appID, scriptPath, slurmOverrides, err := parseSubmitJobInput(c)
+	if err != nil {
+		return c.String(http.StatusBadRequest, err.Error())
 	}
 
-	if targetApp == nil {
-		return c.String(http.StatusBadRequest, "Application not found")
+	if (appID == "" && scriptPath == "") || (appID != "" && scriptPath != "") {
+		return c.String(http.StatusBadRequest, "Provide exactly one of app_id or script_path")
 	}
 
-	workspace := "/mnt/storage/projects/" + project
+	workspace := filepath.Join(getProjectsDir(), project)
 	if username == "root" {
 		workspace = "/root"
 	}
 
-	// 1. Perform Soft Quota Pre-Flight Check
+	// Perform Soft Quota Pre-Flight Check
 	if err := checkQuota(workspace); err != nil {
 		return c.String(http.StatusTooManyRequests, err.Error())
 	}
 
-	// 1. Prepare Slurm arguments (Override defaults with Form data)
-	finalSlurmArgs := make(map[string]string)
-	for k, v := range targetApp.SlurmArgs {
-		finalSlurmArgs[k] = v // copy defaults
+	inferenceToken, _ := makeInferenceToken(username)
+
+	var submitReq api.V0042JobSubmitReq
+	if scriptPath != "" {
+		resolvedScript, statusCode, resErr := resolveWorkspaceScript(username, project, scriptPath)
+		if resErr != nil {
+			return c.String(statusCode, resErr.Error())
+		}
+
+		scriptBytes, readErr := os.ReadFile(resolvedScript)
+		if readErr != nil {
+			return c.String(http.StatusBadRequest, "Failed to read script: "+readErr.Error())
+		}
+		scriptContent := string(scriptBytes)
+
+		finalSlurmArgs := parseSbatchDirectives(scriptContent)
+		for k, v := range slurmOverrides {
+			finalSlurmArgs[k] = v
+		}
+
+		ext := filepath.Ext(resolvedScript)
+		jobName := strings.TrimSuffix(filepath.Base(resolvedScript), ext)
+		if n, ok := finalSlurmArgs["job-name"]; ok && n != "" {
+			if !validSlurmKeyRegex.MatchString(n) {
+				return c.String(http.StatusBadRequest, "Invalid Slurm job-name")
+			}
+			jobName = n
+		}
+		if err := ensureWorkspaceLogsDir(workspace, username, project); err != nil {
+			return c.String(http.StatusInternalServerError, "Failed to prepare logs directory: "+err.Error())
+		}
+
+		jobDesc := &api.V0042JobDescMsg{
+			CurrentWorkingDirectory: ptr.To(filepath.Dir(resolvedScript)),
+			Environment:             buildBatchEnv(username, workspace, inferenceToken),
+			Name:                    ptr.To(jobName),
+			StandardOutput:          ptr.To(fmt.Sprintf("%s/logs/%s_%%j.out", workspace, jobName)),
+			StandardError:           ptr.To(fmt.Sprintf("%s/logs/%s_%%j.err", workspace, jobName)),
+		}
+		applySlurmArgsToJobDesc(jobDesc, finalSlurmArgs)
+
+		submitReq = api.V0042JobSubmitReq{
+			Job:    jobDesc,
+			Script: ptr.To(scriptContent),
+		}
+	} else {
+		// Find the targeted AppManifest
+		apps := scanApps(project)
+		var targetApp *AppManifest
+		for _, app := range apps {
+			if app.ID == appID {
+				targetApp = &app
+				break
+			}
+		}
+		if targetApp == nil {
+			return c.String(http.StatusBadRequest, "Application not found")
+		}
+
+		finalSlurmArgs := make(map[string]string)
+		for k, v := range targetApp.SlurmArgs {
+			finalSlurmArgs[k] = v
+		}
+		for k, v := range slurmOverrides {
+			finalSlurmArgs[k] = v
+		}
+
+		if targetApp.Type == "interactive" && sessionManager != nil {
+			role := "student"
+			if uCtx, ok := c.Get("unified_user").(*UnifiedUserContext); ok && uCtx != nil && uCtx.Role != "" {
+				role = uCtx.Role
+			}
+			sessionID := fmt.Sprintf("%d", time.Now().UnixMilli())
+			proxyURL, err := sessionManager.CreateSession(context.Background(), targetApp, finalSlurmArgs, username, project, sessionID, role)
+			if err != nil {
+				return c.String(http.StatusInternalServerError, "Failed to create interactive session: "+err.Error())
+			}
+			return c.JSON(http.StatusOK, map[string]interface{}{"job_id": sessionID, "proxy_url": proxyURL})
+		}
+
+		if err := ensureWorkspaceLogsDir(workspace, username, project); err != nil {
+			return c.String(http.StatusInternalServerError, "Failed to prepare logs directory: "+err.Error())
+		}
+
+		scriptTemplate, jobDesc := buildBatchScriptAndJobDesc(targetApp, finalSlurmArgs, username, project, workspace, inferenceToken)
+		submitReq = api.V0042JobSubmitReq{
+			Job:    jobDesc,
+			Script: ptr.To(scriptTemplate),
+		}
 	}
 
+	slurmClient, err := client.NewClient(&client.Config{Server: slurmRestURL, AuthToken: tokenString})
+	if err != nil {
+		return c.String(http.StatusInternalServerError, "Slurm Client Error")
+	}
+
+	job := &types.V0042JobInfo{}
+	err = slurmClient.Create(context.Background(), job, submitReq)
+	if err != nil {
+		return c.String(http.StatusInternalServerError, "Slurm API Error: "+err.Error())
+	}
+
+	return c.JSON(http.StatusOK, map[string]interface{}{"job_id": ptr.Deref(job.JobId, 0)})
+}
+
+func parseSubmitJobInput(c echo.Context) (string, string, map[string]string, error) {
+	overrides := make(map[string]string)
+	ct := strings.ToLower(c.Request().Header.Get("Content-Type"))
+
+	if strings.Contains(ct, "application/json") {
+		var body map[string]interface{}
+		if err := json.NewDecoder(c.Request().Body).Decode(&body); err != nil {
+			return "", "", nil, fmt.Errorf("invalid JSON payload: %w", err)
+		}
+		appID, _ := body["app_id"].(string)
+		scriptPath, _ := body["script_path"].(string)
+
+		if rawArgs, ok := body["slurm_args"].(map[string]interface{}); ok {
+			for k, v := range rawArgs {
+				if v == nil {
+					continue
+				}
+				val := fmt.Sprint(v)
+				if err := addSlurmOverride(overrides, k, val); err != nil {
+					return "", "", nil, err
+				}
+			}
+		}
+		for k, v := range body {
+			if strings.HasPrefix(k, "slurm_") && k != "slurm_args" && v != nil {
+				argName := strings.TrimPrefix(k, "slurm_")
+				val := fmt.Sprint(v)
+				if val != "" {
+					if err := addSlurmOverride(overrides, argName, val); err != nil {
+						return "", "", nil, err
+					}
+				}
+			}
+		}
+		return strings.TrimSpace(appID), strings.TrimSpace(scriptPath), overrides, nil
+	}
+
+	appID := strings.TrimSpace(c.FormValue("app_id"))
+	scriptPath := strings.TrimSpace(c.FormValue("script_path"))
 	formParams, _ := c.FormParams()
 	for key, values := range formParams {
 		if strings.HasPrefix(key, "slurm_") && len(values) > 0 && values[0] != "" {
 			argName := strings.TrimPrefix(key, "slurm_")
-			finalSlurmArgs[argName] = values[0]
+			if err := addSlurmOverride(overrides, argName, values[0]); err != nil {
+				return "", "", nil, err
+			}
 		}
 	}
+	return appID, scriptPath, overrides, nil
+}
 
-	if targetApp.Type == "interactive" && sessionManager != nil {
-		role := "student"
-		if uCtx, ok := c.Get("unified_user").(*UnifiedUserContext); ok && uCtx != nil && uCtx.Role != "" {
-			role = uCtx.Role
-		}
-		sessionID := fmt.Sprintf("%d", time.Now().UnixMilli())
-		proxyURL, err := sessionManager.CreateSession(context.Background(), targetApp, finalSlurmArgs, username, project, sessionID, role)
+func addSlurmOverride(dst map[string]string, key, val string) error {
+	if !validSlurmKeyRegex.MatchString(key) {
+		return fmt.Errorf("invalid slurm parameter name: %q", key)
+	}
+	if strings.ContainsAny(val, "\r\n") {
+		return fmt.Errorf("invalid newline in slurm parameter %q", key)
+	}
+	dst[key] = val
+	return nil
+}
+
+func isPathWithinRoot(path, root string) bool {
+	return strings.HasPrefix(path, root+string(filepath.Separator))
+}
+
+func resolveWorkspaceScript(username, project, scriptPath string) (string, int, error) {
+	if identityManager != nil && username != "root" {
+		projects, err := identityManager.ListUserProjects(username)
 		if err != nil {
-			return c.String(http.StatusInternalServerError, "Failed to create interactive session: "+err.Error())
+			return "", http.StatusForbidden, fmt.Errorf("failed to verify project membership")
 		}
-		return c.JSON(http.StatusOK, map[string]interface{}{"job_id": sessionID, "proxy_url": proxyURL})
+		member := false
+		for _, p := range projects {
+			if p.ProjectID == project {
+				member = true
+				break
+			}
+		}
+		if !member {
+			return "", http.StatusForbidden, fmt.Errorf("forbidden: user %s is not a member of project %s", username, project)
+		}
 	}
 
-	// 2. Build the #SBATCH header block
+	projectRoot := filepath.Join(getProjectsDir(), project)
+	absRoot, err := filepath.Abs(projectRoot)
+	if err != nil {
+		return "", http.StatusForbidden, fmt.Errorf("invalid project workspace")
+	}
+	evalRoot, err := filepath.EvalSymlinks(absRoot)
+	if err != nil {
+		return "", http.StatusForbidden, fmt.Errorf("project workspace unavailable")
+	}
+
+	candidate := scriptPath
+	if !filepath.IsAbs(candidate) {
+		candidate = filepath.Join(absRoot, candidate)
+	}
+	absCandidate, err := filepath.Abs(candidate)
+	if err != nil || !isPathWithinRoot(absCandidate, absRoot) {
+		return "", http.StatusForbidden, fmt.Errorf("forbidden: script_path escapes project workspace")
+	}
+
+	evalScript, err := filepath.EvalSymlinks(absCandidate)
+	if err != nil {
+		ext := strings.ToLower(filepath.Ext(absCandidate))
+		if ext != ".slurm" && ext != ".sbatch" {
+			return "", http.StatusBadRequest, fmt.Errorf("script_path must end in .slurm or .sbatch")
+		}
+		return "", http.StatusBadRequest, fmt.Errorf("script not found")
+	}
+
+	if !isPathWithinRoot(evalScript, evalRoot) {
+		return "", http.StatusForbidden, fmt.Errorf("forbidden: symlink escapes project workspace")
+	}
+
+	info, statErr := os.Stat(evalScript)
+	if statErr != nil || !info.Mode().IsRegular() {
+		return "", http.StatusBadRequest, fmt.Errorf("script_path must refer to a regular file")
+	}
+
+	ext := strings.ToLower(filepath.Ext(evalScript))
+	if ext != ".slurm" && ext != ".sbatch" {
+		return "", http.StatusBadRequest, fmt.Errorf("script_path must end in .slurm or .sbatch")
+	}
+
+	return evalScript, 0, nil
+}
+
+// ensureWorkspaceLogsDir creates <workspace>/logs with setgid group-writable permissions
+// and student ownership so slurmd can open StandardOutput/StandardError before job start.
+func ensureWorkspaceLogsDir(workspace, username, project string) error {
+	logsDir := filepath.Join(workspace, "logs")
+	if err := os.MkdirAll(logsDir, 0770); err != nil {
+		return err
+	}
+	_ = os.Chmod(logsDir, os.ModeSetgid|0770)
+	if username != "root" {
+		uid, gid := 1000, 1000
+		if secCtx := resolveUserSecurityContext(username, project); secCtx != nil {
+			if secCtx.RunAsUser != nil {
+				uid = int(*secCtx.RunAsUser)
+			}
+			if secCtx.RunAsGroup != nil {
+				gid = int(*secCtx.RunAsGroup)
+			}
+		}
+		if identityManager != nil {
+			if projGID, err := identityManager.GetProjectGID(project); err == nil && projGID > 0 {
+				gid = projGID
+			}
+		}
+		bestEffortChown(logsDir, uid, gid)
+	}
+	return nil
+}
+
+// parseSbatchDirectives extracts #SBATCH --key=value and --key value flags from a Slurm script.
+func parseSbatchDirectives(script string) map[string]string {
+	args := make(map[string]string)
+	for _, line := range strings.Split(script, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "#SBATCH") {
+			continue
+		}
+		rest := strings.TrimSpace(strings.TrimPrefix(trimmed, "#SBATCH"))
+		if rest == "" {
+			continue
+		}
+		fields := strings.Fields(rest)
+		for i := 0; i < len(fields); i++ {
+			tok := fields[i]
+			if strings.HasPrefix(tok, "#") {
+				break
+			}
+			if !strings.HasPrefix(tok, "--") {
+				continue
+			}
+			flag := strings.TrimPrefix(tok, "--")
+			if idx := strings.IndexByte(flag, '='); idx != -1 {
+				k := flag[:idx]
+				v := strings.Trim(flag[idx+1:], `"'`)
+				if validSlurmKeyRegex.MatchString(k) && v != "" {
+					args[k] = v
+				}
+			} else if i+1 < len(fields) && !strings.HasPrefix(fields[i+1], "-") {
+				i++
+				v := strings.Trim(fields[i], `"'`)
+				if validSlurmKeyRegex.MatchString(flag) && v != "" {
+					args[flag] = v
+				}
+			}
+		}
+	}
+	return args
+}
+
+func buildBatchEnv(username, workspace, inferenceToken string) *api.V0042StringArray {
+	envs := api.V0042StringArray{
+		"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
+		"HOME=" + workspace,
+		"USER=" + username,
+		"WORKSPACE=" + workspace,
+		"HF_HOME=" + workspace + "/.cache/huggingface",
+		"HF_HUB_CACHE=/mnt/storage/models/huggingface/hub",
+		"TORCH_HOME=/mnt/storage/models/torch",
+		"TRANSFORMERS_OFFLINE=0",
+		"KAGGLE_CONFIG_DIR=" + workspace + "/.kaggle",
+		"KAGGLEHUB_CACHE=" + workspace + "/.cache/kagglehub",
+		"TMPDIR=/mnt/storage/scratch/" + username,
+		"MLFLOW_TRACKING_URI=http://mlflow.services.svc.cluster.local:5000",
+		"QDRANT_URL=http://qdrant.services.svc.cluster.local:6333",
+	}
+	if inferenceToken != "" {
+		envs = append(envs, "SANDBOX_INFERENCE_TOKEN="+inferenceToken)
+	}
+	return &envs
+}
+
+// buildBatchScriptAndJobDesc constructs the Slurm batch script and V0042JobDescMsg for a manifest app.
+func buildBatchScriptAndJobDesc(targetApp *AppManifest, finalSlurmArgs map[string]string, username, _ /* project */, workspace, inferenceToken string) (string, *api.V0042JobDescMsg) {
 	sbatchHeader := "#!/bin/bash\n"
 	sbatchHeader += fmt.Sprintf("#SBATCH --job-name=%s\n", targetApp.ID)
 	sbatchHeader += fmt.Sprintf("#SBATCH --output=%s/logs/%s_%%j.out\n", workspace, targetApp.ID)
@@ -853,7 +1149,6 @@ func submitJob(c echo.Context) error {
 		sbatchHeader += fmt.Sprintf("#SBATCH --%s=%s\n", key, value)
 	}
 
-	// 3. Build the bash logic dynamically
 	var sb strings.Builder
 	sb.WriteString(fmt.Sprintf("mkdir -p %s/logs\n", workspace))
 	sb.WriteString(fmt.Sprintf("export WORKSPACE=\"%s\"\n", workspace))
@@ -869,8 +1164,6 @@ func submitJob(c echo.Context) error {
 	sb.WriteString("mkdir -p \"$TMPDIR\" \"$HF_HOME\" \"$KAGGLEHUB_CACHE\" \"$KAGGLE_CONFIG_DIR\"\n")
 
 	needsPort := strings.Contains(targetApp.ExecCommand, "$ALLOCATED_PORT")
-
-	// Conditionally allocate port only if the app needs it
 	if needsPort {
 		sb.WriteString(fmt.Sprintf(`
 NODE_IP=$(hostname -I | awk '{print $1}')
@@ -894,20 +1187,26 @@ export BASE_URL="/%[1]s/jupyter/$SLURM_JOB_ID"
 `, username))
 	}
 
-	// Conditionally run in Apptainer or directly on the host
 	if targetApp.ImageFile != "" {
+		imagePath := targetApp.ImageFile
+		if !filepath.IsAbs(imagePath) {
+			imagePath = filepath.Join(targetApp.SourcePath, targetApp.ImageFile)
+		}
+		nvFlag := ""
+		if finalSlurmArgs["partition"] == "batch-gpu" || strings.Contains(strings.ToLower(finalSlurmArgs["gres"]), "gpu") {
+			nvFlag = "--nv "
+		}
 		sb.WriteString(fmt.Sprintf(`
-srun apptainer exec --bind /mnt/storage:/mnt/storage \
-    %[2]s/%[3]s \
-    bash -c "%[4]s"
-`, workspace, targetApp.SourcePath, targetApp.ImageFile, targetApp.ExecCommand))
+srun apptainer exec %s--bind /mnt/storage:/mnt/storage \
+    %s \
+    bash -c "%s"
+`, nvFlag, imagePath, targetApp.ExecCommand))
 	} else {
 		sb.WriteString(fmt.Sprintf(`
 bash -c "%s"
 `, targetApp.ExecCommand))
 	}
 
-	// Conditionally release the port
 	if needsPort {
 		sb.WriteString(`
 echo "Releasing port..."
@@ -921,64 +1220,161 @@ curl -s -X POST http://portal:8080/api/internal/release-port \
 
 	jobDesc := &api.V0042JobDescMsg{
 		CurrentWorkingDirectory: ptr.To(workspace),
-		Environment: &api.V0042StringArray{
-			"PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin",
-			"HOME=" + workspace,
-			"USER=" + username,
-			"WORKSPACE=" + workspace,
-			"HF_HOME=" + workspace + "/.cache/huggingface",
-			"HF_HUB_CACHE=/mnt/storage/models/huggingface/hub",
-			"TORCH_HOME=/mnt/storage/models/torch",
-			"TRANSFORMERS_OFFLINE=0",
-			"KAGGLE_CONFIG_DIR=" + workspace + "/.kaggle",
-			"KAGGLEHUB_CACHE=" + workspace + "/.cache/kagglehub",
-			"TMPDIR=/mnt/storage/scratch/" + username,
-		},
-		Name: ptr.To(targetApp.ID),
-		StandardOutput: ptr.To(fmt.Sprintf("%s/logs/%s_%%j.out", workspace, targetApp.ID)),
-		StandardError:  ptr.To(fmt.Sprintf("%s/logs/%s_%%j.err", workspace, targetApp.ID)),
+		Environment:             buildBatchEnv(username, workspace, inferenceToken),
+		Name:                    ptr.To(targetApp.ID),
+		StandardOutput:          ptr.To(fmt.Sprintf("%s/logs/%s_%%j.out", workspace, targetApp.ID)),
+		StandardError:           ptr.To(fmt.Sprintf("%s/logs/%s_%%j.err", workspace, targetApp.ID)),
 	}
+	applySlurmArgsToJobDesc(jobDesc, finalSlurmArgs)
 
-	// Map common Slurm arguments directly to the REST API fields
-	if val, ok := finalSlurmArgs["ntasks"]; ok {
+	return scriptTemplate, jobDesc
+}
+
+// applySlurmArgsToJobDesc maps parsed Slurm arguments onto a V0042JobDescMsg.
+func applySlurmArgsToJobDesc(jobDesc *api.V0042JobDescMsg, args map[string]string) {
+	if val, ok := args["ntasks"]; ok {
 		if v, err := strconv.Atoi(val); err == nil {
 			jobDesc.Tasks = ptr.To(int32(v))
 		}
 	}
-	if val, ok := finalSlurmArgs["nodes"]; ok {
+	if val, ok := args["nodes"]; ok {
 		if v, err := strconv.Atoi(val); err == nil {
 			jobDesc.MinimumNodes = ptr.To(int32(v))
 		}
 	}
-	if val, ok := finalSlurmArgs["cpus-per-task"]; ok {
+	if val, ok := args["cpus-per-task"]; ok {
 		if v, err := strconv.Atoi(val); err == nil {
 			jobDesc.CpusPerTask = ptr.To(int32(v))
 		}
 	}
-	if val, ok := finalSlurmArgs["partition"]; ok {
+	if val, ok := args["partition"]; ok && val != "" {
 		jobDesc.Partition = ptr.To(val)
 	}
-	if val, ok := finalSlurmArgs["constraint"]; ok {
+	if val, ok := args["constraint"]; ok && val != "" {
 		jobDesc.Constraints = ptr.To(val)
 	}
-
-	submitReq := api.V0042JobSubmitReq{
-		Job:    jobDesc,
-		Script: ptr.To(scriptTemplate),
+	if val, ok := args["gres"]; ok && val != "" {
+		tres := val
+		if !strings.HasPrefix(tres, "gres/") {
+			tres = "gres/" + tres
+		}
+		jobDesc.TresPerNode = ptr.To(tres)
 	}
-
-	slurmClient, err := client.NewClient(&client.Config{Server: slurmRestURL, AuthToken: tokenString})
-	if err != nil {
-		return c.String(http.StatusInternalServerError, "Slurm Client Error")
+	if val, ok := args["mem"]; ok && val != "" {
+		if mib, okMem := parseSlurmMemoryMiB(val); okMem {
+			jobDesc.MemoryPerNode = &api.V0042Uint64NoValStruct{
+				Set:    ptr.To(true),
+				Number: ptr.To(mib),
+			}
+		}
 	}
-
-	job := &types.V0042JobInfo{}
-	err = slurmClient.Create(context.Background(), job, submitReq)
-	if err != nil {
-		return c.String(http.StatusInternalServerError, "Slurm API Error: "+err.Error())
+	if val, ok := args["time"]; ok && val != "" {
+		if mins, okTime := parseSlurmTimeMinutes(val); okTime {
+			jobDesc.TimeLimit = &api.V0042Uint32NoValStruct{
+				Set:    ptr.To(true),
+				Number: ptr.To(mins),
+			}
+		}
 	}
+}
 
-	return c.JSON(http.StatusOK, map[string]interface{}{"job_id": ptr.Deref(job.JobId, 0)})
+func parseSlurmMemoryMiB(memStr string) (int64, bool) {
+	s := strings.TrimSpace(strings.ToUpper(memStr))
+	if s == "" {
+		return 0, false
+	}
+	multiplier := int64(1)
+	switch {
+	case strings.HasSuffix(s, "TB"):
+		multiplier = 1024 * 1024
+		s = strings.TrimSuffix(s, "TB")
+	case strings.HasSuffix(s, "T"):
+		multiplier = 1024 * 1024
+		s = strings.TrimSuffix(s, "T")
+	case strings.HasSuffix(s, "GB"):
+		multiplier = 1024
+		s = strings.TrimSuffix(s, "GB")
+	case strings.HasSuffix(s, "G"):
+		multiplier = 1024
+		s = strings.TrimSuffix(s, "G")
+	case strings.HasSuffix(s, "MB"):
+		s = strings.TrimSuffix(s, "MB")
+	case strings.HasSuffix(s, "M"):
+		s = strings.TrimSuffix(s, "M")
+	case strings.HasSuffix(s, "KB"):
+		v, err := strconv.ParseInt(strings.TrimSuffix(s, "KB"), 10, 64)
+		if err != nil || v <= 0 {
+			return 0, false
+		}
+		return (v + 1023) / 1024, true
+	case strings.HasSuffix(s, "K"):
+		v, err := strconv.ParseInt(strings.TrimSuffix(s, "K"), 10, 64)
+		if err != nil || v <= 0 {
+			return 0, false
+		}
+		return (v + 1023) / 1024, true
+	}
+	v, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || v <= 0 {
+		return 0, false
+	}
+	return v * multiplier, true
+}
+
+func parseSlurmTimeMinutes(timeStr string) (int32, bool) {
+	s := strings.TrimSpace(timeStr)
+	if s == "" {
+		return 0, false
+	}
+	days := 0
+	if idx := strings.IndexByte(s, '-'); idx != -1 {
+		d, err := strconv.Atoi(s[:idx])
+		if err != nil || d < 0 {
+			return 0, false
+		}
+		days = d
+		s = s[idx+1:]
+	}
+	parts := strings.Split(s, ":")
+	switch len(parts) {
+	case 1:
+		v, err := strconv.Atoi(parts[0])
+		if err != nil || v < 0 {
+			return 0, false
+		}
+		if days > 0 {
+			return int32(days*24*60 + v*60), true
+		}
+		return int32(v), true
+	case 2:
+		a, err1 := strconv.Atoi(parts[0])
+		b, err2 := strconv.Atoi(parts[1])
+		if err1 != nil || err2 != nil || a < 0 || b < 0 {
+			return 0, false
+		}
+		if days > 0 {
+			return int32(days*24*60 + a*60 + b), true
+		}
+		total := a
+		if b > 0 && total == 0 {
+			total = 1
+		}
+		return int32(total), true
+	case 3:
+		h, err1 := strconv.Atoi(parts[0])
+		m, err2 := strconv.Atoi(parts[1])
+		sec, err3 := strconv.Atoi(parts[2])
+		if err1 != nil || err2 != nil || err3 != nil || h < 0 || m < 0 || sec < 0 {
+			return 0, false
+		}
+		total := days*24*60 + h*60 + m
+		if sec > 0 && total == 0 {
+			total = 1
+		}
+		return int32(total), true
+	default:
+		return 0, false
+	}
 }
 
 // jobStatus returns the current state and proxy URL for a specific job.
@@ -1022,7 +1418,11 @@ func jobStatus(c echo.Context) error {
 		if err == nil {
 			lease, _ := portManager.GetLeaseByJob(jID)
 			if lease != nil {
-				url := fmt.Sprintf("http://localhost:8080/%s/jupyter/%d", lease.Username, lease.JobID)
+				appType := lease.AppType
+				if appType == "" {
+					appType = "jupyter"
+				}
+				url := fmt.Sprintf("http://localhost:8080/%s/%s/%d", lease.Username, appType, lease.JobID)
 				proxyURL = &url
 			}
 		}
@@ -1061,12 +1461,35 @@ func handleAllocatePort(c echo.Context) error {
 		Username     string `json:"username"`
 		NodeHostname string `json:"node_hostname"`
 		NodeIP       string `json:"node_ip"`
+		AppType      string `json:"app_type"`
 	}
 	if err := c.Bind(&req); err != nil {
-		return err
+		return c.String(http.StatusBadRequest, "invalid request payload")
 	}
-	jID, _ := strconv.Atoi(req.JobID)
-	port, _ := portManager.AllocatePort(jID, req.Username, req.NodeHostname, req.NodeIP)
+	jID, err := strconv.Atoi(strings.TrimSpace(req.JobID))
+	if err != nil || jID <= 0 {
+		return c.String(http.StatusBadRequest, "invalid job_id")
+	}
+	if !validUsernameRegex.MatchString(req.Username) || strings.Contains(req.Username, "..") {
+		return c.String(http.StatusBadRequest, "invalid username")
+	}
+	if strings.TrimSpace(req.NodeHostname) == "" {
+		return c.String(http.StatusBadRequest, "invalid node_hostname")
+	}
+	if net.ParseIP(strings.TrimSpace(req.NodeIP)) == nil {
+		return c.String(http.StatusBadRequest, "invalid node_ip")
+	}
+	appType := strings.TrimSpace(req.AppType)
+	if appType == "" {
+		appType = "jupyter"
+	} else if appType != "jupyter" && appType != "vllm" {
+		return c.String(http.StatusBadRequest, "invalid app_type")
+	}
+
+	port, err := portManager.AllocatePortForApp(jID, req.Username, req.NodeHostname, strings.TrimSpace(req.NodeIP), appType)
+	if err != nil {
+		return c.String(http.StatusInternalServerError, "failed to allocate port: "+err.Error())
+	}
 	return c.JSON(http.StatusOK, map[string]int{"port": port})
 }
 
@@ -1076,11 +1499,15 @@ func handleReleasePort(c echo.Context) error {
 		JobID string `json:"job_id"`
 	}
 	if err := c.Bind(&req); err != nil {
-		return err
+		return c.String(http.StatusBadRequest, "invalid request payload")
 	}
-	jID, _ := strconv.Atoi(req.JobID)
+	jID, err := strconv.Atoi(strings.TrimSpace(req.JobID))
+	if err != nil || jID <= 0 {
+		return c.String(http.StatusBadRequest, "invalid job_id")
+	}
 	if err := portManager.ReleasePort(jID); err != nil {
 		c.Logger().Warnf("failed to release port for job %d: %v", jID, err)
+		return c.String(http.StatusInternalServerError, "failed to release port: "+err.Error())
 	}
 	return c.JSON(http.StatusOK, map[string]string{"status": "released"})
 }
