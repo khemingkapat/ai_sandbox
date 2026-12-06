@@ -1,0 +1,37 @@
+Bootstrap: docker
+From: pytorch/pytorch:2.5.1-cuda12.4-cudnn9-runtime
+
+%labels
+    Author AI-Sandbox
+    Description Python GPU batch image for PyTorch, PEFT/QLoRA, MLflow, and central vLLM client workloads (Modules 4-9).
+
+%post
+    export DEBIAN_FRONTEND=noninteractive
+    apt-get update && apt-get install -y --no-install-recommends \
+        git \
+        curl \
+        ca-certificates \
+        && rm -rf /var/lib/apt/lists/*
+
+    pip install --no-cache-dir --upgrade pip
+    pip install --no-cache-dir \
+        torchvision \
+        "transformers>=4.46,<5.0" \
+        "datasets>=3.0,<4.0" \
+        "peft>=0.13,<1.0" \
+        "bitsandbytes>=0.44,<1.0" \
+        "accelerate>=1.0,<2.0" \
+        mlflow \
+        pyarrow \
+        openai \
+        httpx \
+        qdrant-client
+
+%environment
+    export LC_ALL=C.UTF-8
+    export LANG=C.UTF-8
+    export PYTHONUNBUFFERED=1
+    export TOKENIZERS_PARALLELISM=false
+
+%runscript
+    exec python3 "$@"
