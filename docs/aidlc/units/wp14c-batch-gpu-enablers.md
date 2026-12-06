@@ -1,6 +1,6 @@
 # Unit Spec: WP14-C — Batch GPU & Serving Enablers
 
-Status: approved
+Status: tests-locked
 
 ## Decision
 Enable end-to-end execution of starter curriculum Modules 4–10 on the dual-GPU cluster (ADR 0008) by:
