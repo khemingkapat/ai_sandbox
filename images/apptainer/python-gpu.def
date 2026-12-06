@@ -15,6 +15,7 @@ From: pytorch/pytorch:2.4.1-cuda12.1-cudnn9-runtime
 
     pip install --no-cache-dir --upgrade pip
     pip install --no-cache-dir \
+        torchvision \
         transformers \
         datasets \
         peft \
