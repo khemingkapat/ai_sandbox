@@ -19,8 +19,8 @@ set -euo pipefail
 WORKSPACE="${WORKSPACE:-$HOME}"
 mkdir -p "$WORKSPACE/logs" "$WORKSPACE/checkpoints"
 
-SIF_IMAGE="${SIF_IMAGE:-/mnt/storage/common/software/python.sif}"
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+SIF_IMAGE="${SIF_IMAGE:-/mnt/storage/common/software/python-gpu.sif}"
+SCRIPT_DIR="${SLURM_SUBMIT_DIR:-$PWD}"
 
 echo "[m06] Starting GPU training job $SLURM_JOB_ID on $(hostname) at $(date -u)"
 apptainer exec --nv --bind /mnt/storage:/mnt/storage \

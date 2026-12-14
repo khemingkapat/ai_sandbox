@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -112,6 +113,33 @@ func (sm *SessionManager) CreateSession(ctx context.Context, manifest *AppManife
 		}
 	}
 
+	envVars := []corev1.EnvVar{
+		{Name: "WORKSPACE", Value: workspace},
+		{Name: "USER", Value: username},
+		{Name: "HOME", Value: workspace},
+		{Name: "ALLOCATED_PORT", Value: "8888"},
+		{Name: "BASE_URL", Value: basePath + "/"},
+		{Name: "HF_HOME", Value: fmt.Sprintf("%s/.cache/huggingface", workspace)},
+		{Name: "HF_HUB_CACHE", Value: "/mnt/storage/models/huggingface/hub"},
+		{Name: "TORCH_HOME", Value: "/mnt/storage/models/torch"},
+		{Name: "TRANSFORMERS_OFFLINE", Value: "0"},
+		{Name: "KAGGLE_CONFIG_DIR", Value: fmt.Sprintf("%s/.kaggle", workspace)},
+		{Name: "KAGGLEHUB_CACHE", Value: fmt.Sprintf("%s/.cache/kagglehub", workspace)},
+		{Name: "TMPDIR", Value: "/mnt/storage/scratch"},
+		{Name: "MLFLOW_TRACKING_URI", Value: "http://mlflow.services.svc.cluster.local:5000"},
+		{Name: "QDRANT_URL", Value: "http://qdrant.services.svc.cluster.local:6333"},
+		{Name: "NB_UMASK", Value: "0002"},
+		{Name: "UMASK", Value: "0002"},
+	}
+	if inferenceToken, err := makeInferenceToken(username); err == nil && inferenceToken != "" {
+		envVars = append(envVars, corev1.EnvVar{
+			Name:  "SANDBOX_INFERENCE_TOKEN",
+			Value: inferenceToken,
+		})
+	} else if err != nil {
+		log.Printf("Warning: unable to mint SANDBOX_INFERENCE_TOKEN for %s: %v", username, err)
+	}
+
 	// 1. Create Pod
 	pod := &corev1.Pod{
 		ObjectMeta: metav1.ObjectMeta{
@@ -134,24 +162,7 @@ func (sm *SessionManager) CreateSession(ctx context.Context, manifest *AppManife
 					Name:            "session",
 					Image:           manifest.Image,
 					ImagePullPolicy: corev1.PullIfNotPresent,
-					Env: []corev1.EnvVar{
-						{Name: "WORKSPACE", Value: workspace},
-						{Name: "USER", Value: username},
-						{Name: "HOME", Value: workspace},
-						{Name: "ALLOCATED_PORT", Value: "8888"},
-						{Name: "BASE_URL", Value: basePath + "/"},
-						{Name: "HF_HOME", Value: fmt.Sprintf("%s/.cache/huggingface", workspace)},
-						{Name: "HF_HUB_CACHE", Value: "/mnt/storage/models/huggingface/hub"},
-						{Name: "TORCH_HOME", Value: "/mnt/storage/models/torch"},
-						{Name: "TRANSFORMERS_OFFLINE", Value: "0"},
-						{Name: "KAGGLE_CONFIG_DIR", Value: fmt.Sprintf("%s/.kaggle", workspace)},
-						{Name: "KAGGLEHUB_CACHE", Value: fmt.Sprintf("%s/.cache/kagglehub", workspace)},
-						{Name: "TMPDIR", Value: "/mnt/storage/scratch"},
-						{Name: "MLFLOW_TRACKING_URI", Value: "http://mlflow.services.svc.cluster.local:5000"},
-						{Name: "QDRANT_URL", Value: "http://qdrant.services.svc.cluster.local:6333"},
-						{Name: "NB_UMASK", Value: "0002"},
-						{Name: "UMASK", Value: "0002"},
-					},
+					Env:             envVars,
 					Ports: []corev1.ContainerPort{
 						{ContainerPort: 8888},
 					},

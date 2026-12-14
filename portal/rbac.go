@@ -109,9 +109,20 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 				}
 			}
 
+			// Allow SANDBOX_INFERENCE_TOKEN on /:user/vllm/* proxy routes
+			if userCtx == nil && c.Param("app") == "vllm" {
+				if sub, err := verifyInferenceToken(tokenStr); err == nil && sub != "" {
+					userCtx = &UnifiedUserContext{
+						StudentID: sub,
+						TenantID:  sub,
+						Role:      "student",
+					}
+				}
+			}
+
 			// Fallback to Slurm session token
 			if userCtx == nil {
-				if slurmKey, err := readSlurmKey(); err == nil && len(slurmKey) > 0 {
+				if slurmKey, err := loadSlurmKey(); err == nil && len(slurmKey) > 0 {
 					stk, pErr := jwt.Parse(tokenStr, func(t *jwt.Token) (interface{}, error) {
 						return slurmKey, nil
 					})
@@ -144,7 +155,7 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 			if c.Get("user") == nil {
 				// Check if session cookie exists for Slurm context
 				if ck, err := c.Cookie("session"); err == nil && ck.Value != "" {
-					if slurmKey, err := readSlurmKey(); err == nil && len(slurmKey) > 0 {
+					if slurmKey, err := loadSlurmKey(); err == nil && len(slurmKey) > 0 {
 						if stk, pErr := jwt.Parse(ck.Value, func(t *jwt.Token) (interface{}, error) {
 							return slurmKey, nil
 						}); pErr == nil && stk.Valid {

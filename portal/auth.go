@@ -17,26 +17,24 @@ import (
 	"github.com/golang-jwt/jwt/v5"
 )
 
-var (
-	cachedJWTKey     []byte
-	cachedJWTKeyOnce sync.Once
-	cachedJWTErr     error
-)
-
-// readSlurmKey reads the shared secret key used for signing Slurm and vLLM JWTs.
-// It caches the key in memory via sync.Once to guarantee thread-safe zero disk I/O on hot auth paths.
-func readSlurmKey() ([]byte, error) {
-	cachedJWTKeyOnce.Do(func() {
-		cachedJWTKey, cachedJWTErr = os.ReadFile(jwtKeyPath)
-	})
-	return cachedJWTKey, cachedJWTErr
+// loadSlurmKey reads the shared secret key used for signing Slurm and vLLM JWTs.
+// It reads from jwtKeyPath on each call so tests can override jwtKeyPath safely.
+func loadSlurmKey() ([]byte, error) {
+	key, err := os.ReadFile(jwtKeyPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(key) == 0 {
+		return nil, fmt.Errorf("signing key at %s is empty", jwtKeyPath)
+	}
+	return key, nil
 }
 
 // makeSlurmToken generates a signed JWT for the given user and project.
 // The token is used for authenticating with the Slurm REST API.
 func makeSlurmToken(username string, project string) (string, error) {
-	key, err := readSlurmKey()
-	if err != nil || len(key) == 0 {
+	key, err := loadSlurmKey()
+	if err != nil {
 		// Fallback for tests or environments without /etc/slurm/jwt_hs256.key
 		key = getUniversitySecret()
 	}
@@ -54,7 +52,7 @@ func makeSlurmToken(username string, project string) (string, error) {
 // makeInferenceToken generates a long-lived (30 days) HMAC-SHA256 signed Bearer JWT
 // for central vLLM inference API access.
 func makeInferenceToken(username string) (string, error) {
-	key, err := readSlurmKey()
+	key, err := loadSlurmKey()
 	if err != nil {
 		return "", err
 	}
@@ -73,7 +71,7 @@ func makeInferenceToken(username string) (string, error) {
 // verifyInferenceToken parses and validates an HMAC-SHA256 Bearer JWT in memory.
 // Returns the verified username/subject (uid) or an error.
 func verifyInferenceToken(tokenString string) (string, error) {
-	key, err := readSlurmKey()
+	key, err := loadSlurmKey()
 	if err != nil {
 		return "", fmt.Errorf("failed to read signing key: %w", err)
 	}

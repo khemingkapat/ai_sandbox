@@ -30,6 +30,7 @@ This table tracks completed baseline capabilities and upcoming work packages. Hi
 | WP13 | Monitoring & Telemetry | #13 | Epilog Webhook & Ring Buffer | done | Verified by `portal/telemetry_test.go` with `-race` (15/15 checks) and `scripts/slurm_epilog_webhook.sh` in `docs/aidlc/units/wp13-slurm-epilog-webhook.md` |
 | WP14-A | Central Qdrant Vector DB | #14 | Central Vector Search & Storage | done | Verified by `scripts/verify-qdrant.sh` (9/9 checks) in `docs/aidlc/units/wp14a-qdrant-vector-db.md` |
 | WP14-B | Starter Labs & Tooling | #14 | Client SDKs & 5 Starter Curricula | done | Verified by `scripts/verify-starter-labs.sh` (10/10 checks) in `docs/aidlc/units/wp14b.md` |
+| WP14-C | Batch GPU & Serving Enablers | #14 | Portal `--nv`/`.slurm` submit, `SANDBOX_INFERENCE_TOKEN`, GPU `.sif` recipes, Module 10 `vllm` proxy | done | Verified by `portal/wp14c_enablers_test.go` (`-race`) & Stage 1 CI in `docs/aidlc/units/wp14c-batch-gpu-enablers.md` |
 | WP15 | Student Documentation | #15 | Onboarding & Usage Guides | planned | Student quickstart, tool catalog, and GPU usage guide |
 | WP16 | Sysadmin Runbooks | #16 | Operations & Upgrades Runbook | planned | Cluster bootstrap, backup/restore, and incident playbook |
 | WP18 | Early Adopter Pilot | #18 | Validation with Real Cohort | planned | Depends on WP12–WP16 completion |
