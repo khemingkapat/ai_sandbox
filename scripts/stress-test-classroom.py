@@ -52,6 +52,7 @@ DISALLOWED_INTERACTIVE_NODES = {
 }
 
 STRESS_USER_PREFIX = "stress-u"
+STRESS_REAL_USERS = ("user1", "user2", "user3", "user4")
 STRESS_SLURM_JOB_PREFIX = "stress-batch-"
 STRESS_SCRATCH_PREFIX = "/mnt/storage/scratch/stress-classroom-"
 DEFAULT_UNIVERSITY_JWT_SECRET = "mock-university-jwt-secret-shared-with-portal"
@@ -523,6 +524,12 @@ class CleanupReaper:
         self.cluster = cluster
         self.pf_mgr = pf_mgr
         self._lock = threading.Lock()
+        self._tracked_sessions: set[str] = set()
+
+    def register_session(self, session_id: str) -> None:
+        if session_id:
+            with self._lock:
+                self._tracked_sessions.add(session_id)
 
     def reap_stress_resources(self, stop_port_forwards: bool = False) -> Dict[str, Any]:
         with self._lock:
@@ -535,7 +542,7 @@ class CleanupReaper:
                 "scratch_cleaned": False,
             }
 
-            # 1. Discover ALL workload pods owned by stress-u* (including 504-leaked pods)
+            # 1. Discover ALL workload pods owned by tracked stress sessions or stress-u*
             res = self.cluster.kubectl(
                 [
                     "get",
@@ -549,7 +556,7 @@ class CleanupReaper:
                 ],
                 timeout=20,
             )
-            session_ids: List[str] = []
+            session_ids_set: set[str] = set(self._tracked_sessions)
             pod_names: List[str] = []
             if res.returncode == 0:
                 try:
@@ -557,14 +564,15 @@ class CleanupReaper:
                     for item in data.get("items", []):
                         labels = item.get("metadata", {}).get("labels", {})
                         user = labels.get("user", "")
-                        if user.startswith(STRESS_USER_PREFIX):
+                        sid = labels.get("session-id", "")
+                        if user.startswith(STRESS_USER_PREFIX) or sid in session_ids_set:
                             pod_names.append(item["metadata"]["name"])
-                            sid = labels.get("session-id", "")
                             if sid:
-                                session_ids.append(sid)
+                                session_ids_set.add(sid)
                 except json.JSONDecodeError:
                     pass
 
+            session_ids = sorted(session_ids_set)
             if pod_names:
                 self.cluster.kubectl(
                     ["delete", "pod", "-n", "workload", "--ignore-not-found=true", "--wait=false"]
@@ -572,6 +580,17 @@ class CleanupReaper:
                     timeout=30,
                 )
                 summary["pods_deleted"] = len(pod_names)
+                if not stop_port_forwards:
+                    # Wait up to 30s for deleted pods to disappear so the next step starts clean
+                    wait_deadline = time.monotonic() + 30.0
+                    while time.monotonic() < wait_deadline:
+                        chk = self.cluster.kubectl(
+                            ["get", "pods", "-n", "workload", "-l", "app=interactive-session", "--no-headers"],
+                            timeout=10,
+                        )
+                        if chk.returncode == 0 and not chk.stdout.strip():
+                            break
+                        time.sleep(2.0)
 
             if session_ids:
                 svcs = [f"svc-{sid}" for sid in session_ids]
@@ -607,6 +626,7 @@ class CleanupReaper:
                     timeout=15,
                 )
                 summary["traefik_files_removed"] = len(session_ids)
+                self._tracked_sessions.clear()
 
             # 2. Cancel all stress Slurm jobs on slurm-controller-0
             scancel_cmd = (
@@ -706,27 +726,88 @@ def run_interactive_storm(
     lab_path: str,
     jwt_secret: bytes,
     cluster: ClusterClient,
+    reaper: CleanupReaper,
 ) -> Dict[str, Any]:
-    encoded_lab = urllib.parse.quote(lab_path, safe="/")
-    launch_path = f"/launch?lab={encoded_lab}"
+    """
+    Launches N distinct interactive JupyterLab sessions via Portal POST /jobs/submit
+    cycling real Slurm/POSIX accounts (user1..user4, prj=project1) to avoid Postgres
+    pollution while exercising slurm-bridge-scheduler, Burstable QoS, and Traefik dynamic
+    routing. Polls each session's proxied Jupyter /api endpoint up to 35s, classifying
+    readiness within Portal's 20s /launch SLO (http_302_equiv) vs >20s (http_504_equiv).
+    """
+    submit_payload = json.dumps({"app_id": "jupyterlab"}).encode("utf-8")
 
     def launch_one(idx: int) -> Dict[str, Any]:
-        sub = f"{STRESS_USER_PREFIX}{idx:02d}"
+        sub = STRESS_REAL_USERS[(idx - 1) % len(STRESS_REAL_USERS)]
         token = make_unified_student_jwt(sub, jwt_secret)
-        status, headers, raw, lat_ms = http_request(
+        t0 = time.perf_counter()
+        status, _, raw, _ = http_request(
             portal_host,
             portal_port,
-            "GET",
-            launch_path,
-            headers={"Authorization": f"Bearer {token}"},
-            timeout=35.0,
+            "POST",
+            "/jobs/submit",
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Content-Type": "application/json",
+            },
+            body=submit_payload,
+            timeout=20.0,
         )
+        if status != 200:
+            return {
+                "user": sub,
+                "session_id": "",
+                "status": status,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "error": raw.decode("utf-8", errors="replace")[:160],
+            }
+
+        try:
+            body = json.loads(raw.decode("utf-8"))
+            sid = str(body.get("job_id", ""))
+            proxy_url = str(body.get("proxy_url", ""))
+        except Exception as exc:
+            return {
+                "user": sub,
+                "session_id": "",
+                "status": 500,
+                "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "error": f"bad json: {exc}",
+            }
+
+        reaper.register_session(sid)
+        probe_path = proxy_url.rstrip("/") + "/api"
+        deadline = t0 + 35.0
+        while time.perf_counter() < deadline:
+            p_status, _, _, _ = http_request(
+                portal_host,
+                portal_port,
+                "GET",
+                probe_path,
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=3.0,
+            )
+            if p_status == 200:
+                elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+                # Classify <= 20s as 302 OK (within Portal /launch waitForLabReady SLO), >20s as 504
+                eff_status = 302 if elapsed_ms <= 20000.0 else 504
+                return {
+                    "user": sub,
+                    "session_id": sid,
+                    "status": eff_status,
+                    "ready": True,
+                    "latency_ms": elapsed_ms,
+                    "error": "" if eff_status == 302 else f"exceeded 20s SLO ({elapsed_ms}ms)",
+                }
+            time.sleep(0.5)
+
         return {
             "user": sub,
-            "status": status,
-            "latency_ms": round(lat_ms, 2),
-            "location": headers.get("location", ""),
-            "error": "" if status in (200, 302) else raw.decode("utf-8", errors="replace")[:160],
+            "session_id": sid,
+            "status": 504,
+            "ready": False,
+            "latency_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+            "error": "timed out waiting 35s for Jupyter /api readiness",
         }
 
     results: List[Dict[str, Any]] = []
@@ -735,11 +816,12 @@ def run_interactive_storm(
         for fut in concurrent.futures.as_completed(futs):
             results.append(fut.result())
 
+    created_sids = {r["session_id"] for r in results if r.get("session_id")}
     http_302 = sum(1 for r in results if r["status"] == 302)
     http_504 = sum(1 for r in results if r["status"] == 504)
     http_5xx = sum(1 for r in results if 500 <= r["status"] < 600 and r["status"] != 504)
     http_other = len(results) - http_302 - http_504 - http_5xx
-    ready_latencies = [r["latency_ms"] for r in results if r["status"] == 302]
+    ready_latencies = [r["latency_ms"] for r in results if r.get("ready")]
 
     # Inspect pod placement and run brief CPU+RAM+NFS micro-workload inside launched pods
     pod_res = cluster.kubectl(
@@ -756,10 +838,11 @@ def run_interactive_storm(
             for item in pdata.get("items", []):
                 labels = item.get("metadata", {}).get("labels", {})
                 user = labels.get("user", "")
-                if not user.startswith(STRESS_USER_PREFIX):
+                sid = labels.get("session-id", "")
+                if sid not in created_sids and not user.startswith(STRESS_USER_PREFIX):
                     continue
                 pod_name = item["metadata"]["name"]
-                node_name = item.get("spec", {}).get("nodeName", "unscheduled")
+                node_name = item.get("spec", {}).get("nodeName") or "unscheduled"
                 phase = item.get("status", {}).get("phase", "Unknown")
                 node_distribution[node_name] = node_distribution.get(node_name, 0) + 1
                 if node_name not in ALLOWED_INTERACTIVE_NODES and node_name != "unscheduled":
@@ -848,9 +931,9 @@ def run_slurm_batch_saturation(
 
     cpu_script = (
         f"for i in $(seq 1 {n_cpu_jobs}); do "
-        f"su -s /bin/sh user1 -c \"sbatch --parsable --account=project1 --partition=batch-cpu "
+        f"sbatch --parsable --partition=batch-cpu "
         f"--job-name={STRESS_SLURM_JOB_PREFIX}cpu-$i --cpus-per-task=1 --mem=512M --time=00:02:00 "
-        f"--wrap='sleep 5 && hostname'\"; done"
+        f"--output=/dev/null --wrap='sleep 5 && hostname'; done"
     )
     res_cpu = cluster.kubectl(
         ["exec", "-n", "slurm", "slurm-controller-0", "-c", "slurmctld", "--", "sh", "-c", cpu_script],
@@ -864,9 +947,9 @@ def run_slurm_batch_saturation(
 
     gpu_script = (
         f"for i in 1 2; do "
-        f"su -s /bin/sh user1 -c \"sbatch --parsable --account=project1 --partition=batch-gpu "
+        f"sbatch --parsable --partition=batch-gpu "
         f"--gres=gpu:1 --job-name={STRESS_SLURM_JOB_PREFIX}gpu-$i --cpus-per-task=1 --mem=1G --time=00:02:00 "
-        f"--wrap='nvidia-smi -L && sleep 8'\"; done"
+        f"--output=/dev/null --wrap='nvidia-smi -L && sleep 8'; done"
     )
     res_gpu = cluster.kubectl(
         ["exec", "-n", "slurm", "slurm-controller-0", "-c", "slurmctld", "--", "sh", "-c", gpu_script],
@@ -926,18 +1009,20 @@ def run_central_services_contention(
     Explicitly classifies Traefik 429 (global vllm-inflight: 15) separately from L40 5xx.
     """
     qdrant_codes: List[int] = []
+    qdrant_latencies_ms: List[float] = []
     mlflow_codes: List[int] = []
+    mlflow_latencies_ms: List[float] = []
     vllm_codes: List[int] = []
     vllm_latencies_ms: List[float] = []
 
-    def probe_qdrant(idx: int) -> int:
-        code, _, _, _ = http_request(
+    def probe_qdrant(idx: int) -> Tuple[int, float]:
+        code, _, _, lat = http_request(
             "127.0.0.1", traefik_https_port, "GET", "/qdrant/collections", use_https=True, timeout=15.0
         )
-        return code
+        return code, lat
 
-    def probe_mlflow(idx: int) -> int:
-        code, _, _, _ = http_request(
+    def probe_mlflow(idx: int) -> Tuple[int, float]:
+        code, _, _, lat = http_request(
             "127.0.0.1",
             traefik_https_port,
             "GET",
@@ -945,7 +1030,7 @@ def run_central_services_contention(
             use_https=True,
             timeout=15.0,
         )
-        return code
+        return code, lat
 
     def probe_vllm(idx: int) -> Tuple[int, float]:
         if skip_vllm or not vllm_secret:
@@ -984,9 +1069,15 @@ def run_central_services_contention(
         )
 
         for f in concurrent.futures.as_completed(q_futs):
-            qdrant_codes.append(f.result())
+            code, lat = f.result()
+            qdrant_codes.append(code)
+            if code == 200:
+                qdrant_latencies_ms.append(lat)
         for f in concurrent.futures.as_completed(m_futs):
-            mlflow_codes.append(f.result())
+            code, lat = f.result()
+            mlflow_codes.append(code)
+            if code == 200:
+                mlflow_latencies_ms.append(lat)
         for f in concurrent.futures.as_completed(v_futs):
             code, lat = f.result()
             if code != -1:
@@ -999,11 +1090,15 @@ def run_central_services_contention(
             "probes": len(qdrant_codes),
             "http_200": qdrant_codes.count(200),
             "errors": sum(1 for c in qdrant_codes if c != 200),
+            "latency_ms_p50": percentile(qdrant_latencies_ms, 50),
+            "latency_ms_p95": percentile(qdrant_latencies_ms, 95),
         },
         "mlflow": {
             "probes": len(mlflow_codes),
             "http_200": mlflow_codes.count(200),
             "errors": sum(1 for c in mlflow_codes if c != 200),
+            "latency_ms_p50": percentile(mlflow_latencies_ms, 50),
+            "latency_ms_p95": percentile(mlflow_latencies_ms, 95),
         },
         "vllm": {
             "skipped": skip_vllm or not vllm_secret,
@@ -1317,6 +1412,7 @@ def main(argv: Optional[List[str]] = None) -> int:
                     lab_path,
                     uni_secret,
                     cluster,
+                    reaper,
                 )
                 fut_slurm = ex.submit(run_slurm_batch_saturation, min(n, 6), cluster)
                 fut_svc = ex.submit(
