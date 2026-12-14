@@ -95,6 +95,7 @@ secret = base64.b64decode(subprocess.run(cmd, capture_output=True, check=True).s
 header = {'alg': 'HS256', 'typ': 'JWT'}
 payload = {
     'sub': 'user1',
+    'sun': 'user1',
     'aud': 'vllm-api',
     'iss': 'ai-sandbox-portal',
     'iat': int(time.time()),
@@ -320,6 +321,23 @@ kubectl delete pod "${PROBE_POD}" -n workload --grace-period=0 --force >/dev/nul
 # ------------------------------------------------------------------------------
 echo ""
 echo -e "${YELLOW}▶ Step 1.5: Verifying Team Collaboration Permissions (user2 allowed, user3 blocked)${NC}"
+
+# Ensure user2 is a member of project1 (GID 2001) via WP05-B Portal API
+# (handles clusters seeded before baseline included (project1, user2) membership)
+if ! kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- id -G user2 2>/dev/null | tr ' ' '\n' | grep -qx "2001"; then
+    echo "  Syncing user2 membership in project1 via Portal API (WP05-B)..."
+    INVITE_STATUS=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- \
+        curl -s -o /dev/null -w "%{http_code}" -X POST \
+        -H "Authorization: Bearer ${STUDENT_TOKEN}" \
+        -H "Content-Type: application/json" \
+        -d '{"student_id":"user2"}' \
+        http://127.0.0.1:8080/api/projects/project1/members)
+    if [ "${INVITE_STATUS}" != "200" ]; then
+        echo -e "  ${RED}❌ [FAIL] Portal invite API returned HTTP ${INVITE_STATUS}${NC}"
+        exit 1
+    fi
+    sleep 1
+fi
 
 # user2 (member of project1, GID 2001) appends to collab file
 kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- su -s /bin/bash user2 -c "
