@@ -7,11 +7,11 @@
 #     1. Storage permissions & VFS
 #     2. Authenticated Central Inference (vLLM via Traefik Ingress on port 443)
 #     3. Experiment Tracking (MLflow metrics & artifact upload)
-#     4. Batch GPU Execution (Slurm + Apptainer on physical NVIDIA L40)
+#     4. Batch GPU Execution (Slurm + Apptainer on ADR 0008 compute GPU: RTX 3060 Ti)
 #   Part B ("De-Utopia" Production Hardening):
 #     5. Scoped subPath VFS isolation (no /mnt/storage/mlflow leak, EROFS on datasets)
 #     6. Non-root UID 1001 / GID 2001 spawn & collaborative team permissions (2770)
-#     7. Concurrent GPU time-slicing context fault isolation
+#     7. Concurrent GPU time-slicing context fault isolation (L40 while vLLM stays live)
 # ==============================================================================
 set -euo pipefail
 
@@ -24,7 +24,13 @@ CYAN='\033[0;36m'
 BOLD='\033[1m'
 NC='\033[0m'
 
-export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config-proxmox}"
+if [ -z "${KUBECONFIG:-}" ]; then
+    if [ -f "$HOME/.kube/config" ]; then
+        export KUBECONFIG="$HOME/.kube/config"
+    elif [ -f "$HOME/.kube/config-proxmox" ]; then
+        export KUBECONFIG="$HOME/.kube/config-proxmox"
+    fi
+fi
 PROBE_POD="smoke-student-probe-$$"
 GPU_POD_A="smoke-gpu-probe-a-$$"
 GPU_POD_B="smoke-gpu-probe-b-$$"
@@ -32,8 +38,6 @@ OUTPUT_DIR="/mnt/storage/projects/project1"
 SMOKE_JSON="${OUTPUT_DIR}/smoke_output.json"
 COLLAB_TXT="${OUTPUT_DIR}/team_collab.txt"
 GPU_LOG="${OUTPUT_DIR}/smoke_gpu_job.out"
-VLLM_SCALED_DOWN=false
-PARTITION_ACTIVATED=false
 
 echo -e "${CYAN}${BOLD}========================================================================${NC}"
 echo -e "${CYAN}${BOLD}🧪 AI Sandbox: WP3-1-17 Real-World Student Golden Path & De-Utopia Test${NC}"
@@ -61,22 +65,7 @@ cleanup() {
         fi
     done
 
-    # 2. Reset Slurm batch-gpu partition state to INACTIVE if it was activated
-    if [ "${PARTITION_ACTIVATED}" = true ]; then
-        echo -e "  Resetting Slurm partition batch-gpu to INACTIVE..."
-        kubectl exec -n slurm slurm-controller-0 -c slurmctld -- \
-            scontrol update PartitionName=batch-gpu State=INACTIVE &>/dev/null || true
-    fi
-
-    # 3. Restore vLLM deployment to 1 replica if it was scaled down
-    if [ "${VLLM_SCALED_DOWN}" = true ]; then
-        echo -e "  Restoring vLLM central inference deployment to 1 replica..."
-        kubectl scale deploy/vllm -n services --replicas=1 &>/dev/null || true
-        echo -e "  Waiting for vLLM rollout recovery (up to 300s)..."
-        kubectl rollout status deploy/vllm -n services --timeout=300s || true
-    fi
-
-    # 4. Clean temporary test outputs
+    # 2. Clean temporary test outputs (ADR 0008: vLLM stays live on L40 and batch-gpu stays UP on RTX 3060 Ti)
     kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- \
         rm -f "${SMOKE_JSON}" "${COLLAB_TXT}" "${GPU_LOG}" &>/dev/null || true
 
@@ -349,27 +338,11 @@ else
 fi
 
 # ------------------------------------------------------------------------------
-# Step 2: Sequential GPU Transition State Machine
+# Step 2: Verify Concurrent GPU Time-Slicing Fault Isolation (ADR 0008: Zero vLLM Yield)
 # ------------------------------------------------------------------------------
 echo ""
-echo -e "${YELLOW}▶ Step 2: Transitioning Single L40 GPU from Inference to Batch Compute${NC}"
-
-echo "  Scaling down vLLM deployment to 0 replicas to release 40GB VRAM..."
-kubectl scale deploy/vllm -n services --replicas=0
-VLLM_SCALED_DOWN=true
-
-echo "  Waiting for vLLM pod termination..."
-kubectl wait --for=delete pod -l app.kubernetes.io/name=vllm -n services --timeout=60s
-
-echo "  Flushing Linux kernel /dev/nvidia* CUDA memory contexts (sleeping 5s)..."
-sleep 5
-
-# ------------------------------------------------------------------------------
-# Step 2.5: Verify Concurrent GPU Time-Slicing Fault Isolation (Trap 1 Remediation)
-# ------------------------------------------------------------------------------
-echo ""
-echo -e "${YELLOW}▶ Step 2.5: Verifying Concurrent GPU Time-Slicing & Fault Isolation${NC}"
-echo "  Deploying two concurrent pods (nvidia.com/gpu: 1 each) on L40..."
+echo -e "${YELLOW}▶ Step 2: Verifying Concurrent GPU Time-Slicing & Fault Isolation on L40 (vLLM remains live)${NC}"
+echo "  Deploying two concurrent lightweight CUDA pods (256 MiB each, nvidia.com/gpu: 1) on L40..."
 
 cat <<EOF | kubectl apply -f -
 apiVersion: v1
@@ -380,6 +353,8 @@ metadata:
 spec:
   restartPolicy: Never
   runtimeClassName: nvidia
+  nodeSelector:
+    gpu-model: l40
   tolerations:
   - key: "slinky.slurm.net/managed-node"
     operator: "Exists"
@@ -403,7 +378,8 @@ spec:
       ctx = ctypes.c_void_p()
       cuda.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev)
       dptr = ctypes.c_size_t()
-      cuda.cuMemAlloc_v2(ctypes.byref(dptr), 1 * (1024**3))
+      rc = cuda.cuMemAlloc_v2(ctypes.byref(dptr), 256 * (1024**2))
+      assert rc == 0, f"cuMemAlloc_v2 failed with rc={rc}"
       print("POD_A_READY", flush=True)
       time.sleep(30)
 ---
@@ -415,6 +391,8 @@ metadata:
 spec:
   restartPolicy: Never
   runtimeClassName: nvidia
+  nodeSelector:
+    gpu-model: l40
   tolerations:
   - key: "slinky.slurm.net/managed-node"
     operator: "Exists"
@@ -438,7 +416,8 @@ spec:
       ctx = ctypes.c_void_p()
       cuda.cuCtxCreate_v2(ctypes.byref(ctx), 0, dev)
       dptr = ctypes.c_size_t()
-      cuda.cuMemAlloc_v2(ctypes.byref(dptr), 1 * (1024**3))
+      rc = cuda.cuMemAlloc_v2(ctypes.byref(dptr), 256 * (1024**2))
+      assert rc == 0, f"cuMemAlloc_v2 failed with rc={rc}"
       print("POD_B_ACTIVE_ALLOC_OK", flush=True)
       # Wait for Pod A to be force-killed, then verify context is intact
       time.sleep(8)
@@ -471,15 +450,10 @@ fi
 kubectl delete pod "${GPU_POD_B}" -n default --grace-period=0 --force >/dev/null 2>&1 || true
 
 # ------------------------------------------------------------------------------
-# Step 3: Execute Slurm Batch GPU Job as user1 (Apptainer + L40 Access)
+# Step 3: Execute Slurm Batch GPU Job as user1 (Apptainer + ADR 0008 Compute GPU)
 # ------------------------------------------------------------------------------
 echo ""
-echo -e "${YELLOW}▶ Step 3: Activating 'batch-gpu' Partition & Submitting Slurm Batch Job${NC}"
-
-kubectl exec -n slurm slurm-controller-0 -c slurmctld -- \
-    scontrol update PartitionName=batch-gpu State=UP
-PARTITION_ACTIVATED=true
-echo -e "  ${GREEN}✅ batch-gpu partition is now active.${NC}"
+echo -e "${YELLOW}▶ Step 3: Submitting Slurm 'batch-gpu' Job on Dedicated Compute Node (RTX 3060 Ti)${NC}"
 
 JOB_OUTPUT=$(kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- su -s /bin/bash user1 -c "
     sbatch --partition=batch-gpu \
@@ -495,31 +469,20 @@ echo "  Verifying Slurm batch job output log..."
 LOG_CONTENT=$(kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- cat "${GPU_LOG}")
 echo "${LOG_CONTENT}"
 
-if echo "${LOG_CONTENT}" | grep -q "NVIDIA L40"; then
-    echo -e "  ${GREEN}✅ [PASS] Job successfully executed inside Apptainer with physical NVIDIA L40 binding!${NC}"
+if echo "${LOG_CONTENT}" | grep -q "NVIDIA GeForce RTX 3060 Ti"; then
+    echo -e "  ${GREEN}✅ [PASS] Job successfully executed inside Apptainer with physical RTX 3060 Ti binding!${NC}"
 else
-    echo -e "  ${RED}❌ [FAIL] Expected 'NVIDIA L40' in job log.${NC}"
+    echo -e "  ${RED}❌ [FAIL] Expected 'NVIDIA GeForce RTX 3060 Ti' in job log.${NC}"
     exit 1
 fi
 
 # ------------------------------------------------------------------------------
-# Step 4: Cluster Recovery & Restoration
+# Step 4: Verify Zero-Downtime vLLM Health (ADR 0008 Invariant)
 # ------------------------------------------------------------------------------
 echo ""
-echo -e "${YELLOW}▶ Step 4: Deactivating batch-gpu & Restoring Central vLLM Service${NC}"
-
-echo "  Setting Slurm 'batch-gpu' partition back to INACTIVE..."
-kubectl exec -n slurm slurm-controller-0 -c slurmctld -- \
-    scontrol update PartitionName=batch-gpu State=INACTIVE
-PARTITION_ACTIVATED=false
-
-echo "  Scaling up vLLM central inference deployment to 1 replica..."
-kubectl scale deploy/vllm -n services --replicas=1
-VLLM_SCALED_DOWN=false
-
-echo "  Waiting for vLLM rollout to complete and weights to load (timeout: 300s)..."
-kubectl rollout status deploy/vllm -n services --timeout=300s
-echo -e "  ${GREEN}✅ Central vLLM inference service is restored and Ready!${NC}"
+echo -e "${YELLOW}▶ Step 4: Confirming Central vLLM Service Stayed Healthy (Zero Yield)${NC}"
+kubectl rollout status deploy/vllm -n services --timeout=60s
+echo -e "  ${GREEN}✅ Central vLLM inference service stayed Ready throughout batch-gpu execution!${NC}"
 
 # ------------------------------------------------------------------------------
 # Step 5: Acceptance Criteria Verification Summary
@@ -531,9 +494,9 @@ echo -e "${CYAN}${BOLD}=========================================================
 echo -e "  ${GREEN}✅ A1 (Storage Permissions):${NC} Read /mnt/storage/datasets, wrote smoke_output.json as UID 1001"
 echo -e "  ${GREEN}✅ A2 (Inference ForwardAuth):${NC} Authenticated via Traefik :443 with HMAC Bearer, generated tokens"
 echo -e "  ${GREEN}✅ A3 (MLflow Tracking):${NC} Registered run, logged 3 metric loss steps, verified artifact list"
-echo -e "  ${GREEN}✅ A4 (Slurm Batch GPU):${NC} Dispatched sbatch with --gres=gpu:1, bound L40 GPU via Apptainer"
-echo -e "  ${GREEN}✅ A5 (Clean Teardown):${NC} Ephemeral pods cleaned, batch-gpu set INACTIVE, vLLM restored"
+echo -e "  ${GREEN}✅ A4 (Slurm Batch GPU):${NC} Dispatched sbatch with --gres=gpu:1, bound RTX 3060 Ti via Apptainer"
+echo -e "  ${GREEN}✅ A5 (ADR 0008 Zero-Yield):${NC} Ephemeral pods cleaned; batch-gpu stayed UP and vLLM stayed Ready"
 echo -e "  ${GREEN}✅ A6 (Scoped subPath Isolation):${NC} Verified /mnt/storage/mlflow invisible, EROFS on datasets"
 echo -e "  ${GREEN}✅ A7 (Root-Squash & Collaboration):${NC} Booted UID 1001 / GID 2001, mode 2770 team access verified"
-echo -e "  ${GREEN}✅ A8 (GPU Fault Isolation):${NC} 2 concurrent GPU time-sliced pods; killing Pod A spared Pod B"
+echo -e "  ${GREEN}✅ A8 (GPU Fault Isolation):${NC} 2 concurrent L40 time-sliced pods; killing Pod A spared Pod B"
 echo ""
