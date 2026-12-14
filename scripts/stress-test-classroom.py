@@ -52,7 +52,12 @@ DISALLOWED_INTERACTIVE_NODES = {
 }
 
 STRESS_USER_PREFIX = "stress-u"
-STRESS_REAL_USERS = ("user1", "user2", "user3", "user4")
+STRESS_REAL_ACCOUNTS = (
+    ("user1", "project1"),
+    ("user2", "project2"),
+    ("user3", "project3"),
+    ("user4", "project3"),
+)
 STRESS_SLURM_JOB_PREFIX = "stress-batch-"
 STRESS_SCRATCH_PREFIX = "/mnt/storage/scratch/stress-classroom-"
 DEFAULT_UNIVERSITY_JWT_SECRET = "mock-university-jwt-secret-shared-with-portal"
@@ -98,10 +103,12 @@ def make_hs256_jwt(payload: Dict[str, Any], secret: bytes) -> str:
     return f"{h_str}.{p_str}.{sig}"
 
 
-def make_unified_student_jwt(sub: str, secret: bytes, exp_delta: int = 3600) -> str:
+def make_unified_student_jwt(
+    sub: str, secret: bytes, prj: str = "project1", exp_delta: int = 3600
+) -> str:
     """
     Mint a Unified JWT v1.2.0 Bearer token matching portal/auth.go & portal/labs.go.
-    CRITICAL: Always sets prj="project1" so portal/labs.go skips
+    CRITICAL: Always uses a pre-existing (sub, prj) account so Portal skips
     EnsureStudentProvisioned() and NEVER pollutes Postgres portal_users or
     /mnt/storage/projects/.
     """
@@ -110,7 +117,7 @@ def make_unified_student_jwt(sub: str, secret: bytes, exp_delta: int = 3600) -> 
         "sub": sub,
         "student_id": sub,
         "tenant_id": sub,
-        "prj": "project1",
+        "prj": prj,
         "role": "student",
         "iss": "university-lms",
         "aud": "cpe-ai-sandbox",
@@ -738,8 +745,8 @@ def run_interactive_storm(
     submit_payload = json.dumps({"app_id": "jupyterlab"}).encode("utf-8")
 
     def launch_one(idx: int) -> Dict[str, Any]:
-        sub = STRESS_REAL_USERS[(idx - 1) % len(STRESS_REAL_USERS)]
-        token = make_unified_student_jwt(sub, jwt_secret)
+        sub, prj = STRESS_REAL_ACCOUNTS[(idx - 1) % len(STRESS_REAL_ACCOUNTS)]
+        token = make_unified_student_jwt(sub, jwt_secret, prj=prj)
         t0 = time.perf_counter()
         status, _, raw, _ = http_request(
             portal_host,
