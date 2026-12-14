@@ -157,10 +157,9 @@ join_worker() {
 
   echo "[join-worker] Bootstrapping ${hostname} (${worker_ip}) with partitions=${partitions} (scrub_clone=${scrub_clone})..."
 
-  # Pass K3S_TOKEN via stdin (first line) so it never appears in process args or logs.
-  {
-    printf '%s\n' "$K3S_TOKEN"
-    cat <<'REMOTE_EOF'
+  # Pass K3S_TOKEN via stdin (never in process args or logs) while passing the script via bash -c.
+  local remote_script
+  remote_script="$(cat <<'REMOTE_EOF'
 set -euo pipefail
 worker_ip="$1"
 target_hostname="$2"
@@ -225,7 +224,9 @@ else
     sudo -n -E sh -s - agent --node-ip="$worker_ip"
 fi
 REMOTE_EOF
-  } | ssh_exec "$worker_ip" bash -s -- "$worker_ip" "$hostname" "$CTRL_IP" "$NFS_EXPORT_PATH" "$NFS_MOUNT_POINT" "$K3S_VERSION" "$scrub_clone"
+)"
+  printf '%s\n' "$K3S_TOKEN" | ssh_exec "$worker_ip" bash -c "$(printf '%q' "$remote_script")" _ \
+    "$worker_ip" "$hostname" "$CTRL_IP" "$NFS_EXPORT_PATH" "$NFS_MOUNT_POINT" "$K3S_VERSION" "$scrub_clone"
 
   echo "[join-worker] Waiting for node ${hostname} to register in Kubernetes..."
   local attempt
