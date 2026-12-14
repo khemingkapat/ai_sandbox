@@ -292,8 +292,10 @@ class PortForwardManager:
             "port-forward",
             "-n",
             namespace,
+            "--address",
+            "127.0.0.1",
             resource,
-            f"127.0.0.1:{local_port}:{remote_port}",
+            f"{local_port}:{remote_port}",
         ]
         proc = subprocess.Popen(
             cmd,
