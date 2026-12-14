@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"regexp"
+	"sync"
 	"testing"
 
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
 )
@@ -272,5 +275,153 @@ func TestResolveUserSecurityContext(t *testing.T) {
 	}
 	if userCtx.RunAsGroup == nil || *userCtx.RunAsGroup != 2001 {
 		t.Errorf("user1 expected RunAsGroup=2001, got %v", userCtx.RunAsGroup)
+	}
+}
+
+func TestCreateSession_BurstableQoSAndNoNodeSelector(t *testing.T) {
+	tests := []struct {
+		name           string
+		appID          string
+		slurmArgs      map[string]string
+		wantReqCPU     string
+		wantLimCPU     string
+		wantReqMem     string
+		wantLimMem     string
+		wantBurstable  bool
+	}{
+		{
+			name:          "jupyterlab gets Burstable QoS (1 CPU / 1Gi requests < 2 CPU / 4G limits)",
+			appID:         "jupyterlab",
+			slurmArgs:     map[string]string{"cpus-per-task": "2", "mem": "4G"},
+			wantReqCPU:    "1",
+			wantLimCPU:    "2",
+			wantReqMem:    "1Gi",
+			wantLimMem:    "4G",
+			wantBurstable: true,
+		},
+		{
+			name:          "bash 1G limit clamps 1Gi memory request so Requests <= Limits",
+			appID:         "bash",
+			slurmArgs:     map[string]string{"cpus-per-task": "1", "mem": "1G"},
+			wantReqCPU:    "1",
+			wantLimCPU:    "1",
+			wantReqMem:    "1G",
+			wantLimMem:    "1G",
+			wantBurstable: false,
+		},
+		{
+			name:          "sub-core and sub-GiB limits clamp both requests",
+			appID:         "tiny",
+			slurmArgs:     map[string]string{"cpus-per-task": "500m", "mem": "512Mi"},
+			wantReqCPU:    "500m",
+			wantLimCPU:    "500m",
+			wantReqMem:    "512Mi",
+			wantLimMem:    "512Mi",
+			wantBurstable: false,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeClient := fake.NewSimpleClientset()
+			sm := &SessionManager{
+				client:    fakeClient,
+				namespace: "workload",
+			}
+			manifest := &AppManifest{
+				ID:        tc.appID,
+				Type:      "interactive",
+				Image:     "interactive-jupyter:latest",
+				SlurmArgs: tc.slurmArgs,
+			}
+
+			_, err := sm.CreateSession(context.Background(), manifest, nil, "user1", "project1", "qos-test", "student")
+			if err != nil {
+				t.Fatalf("CreateSession failed: %v", err)
+			}
+
+			pod, err := fakeClient.CoreV1().Pods("workload").Get(context.Background(), "session-qos-test", metav1.GetOptions{})
+			if err != nil {
+				t.Fatalf("get pod failed: %v", err)
+			}
+
+			// slurm-bridge-scheduler owns placement via interactive partition and rejects NodeSelector.
+			if len(pod.Spec.NodeSelector) != 0 {
+				t.Errorf("expected nil/empty pod.Spec.NodeSelector, got %v", pod.Spec.NodeSelector)
+			}
+
+			res := pod.Spec.Containers[0].Resources
+			gotReqCPU := res.Requests[corev1.ResourceCPU]
+			gotLimCPU := res.Limits[corev1.ResourceCPU]
+			gotReqMem := res.Requests[corev1.ResourceMemory]
+			gotLimMem := res.Limits[corev1.ResourceMemory]
+
+			wantReqCPU := resource.MustParse(tc.wantReqCPU)
+			wantLimCPU := resource.MustParse(tc.wantLimCPU)
+			wantReqMem := resource.MustParse(tc.wantReqMem)
+			wantLimMem := resource.MustParse(tc.wantLimMem)
+
+			if gotReqCPU.Cmp(wantReqCPU) != 0 {
+				t.Errorf("CPU request = %s, want %s", gotReqCPU.String(), wantReqCPU.String())
+			}
+			if gotLimCPU.Cmp(wantLimCPU) != 0 {
+				t.Errorf("CPU limit = %s, want %s", gotLimCPU.String(), wantLimCPU.String())
+			}
+			if gotReqMem.Cmp(wantReqMem) != 0 {
+				t.Errorf("Memory request = %s, want %s", gotReqMem.String(), wantReqMem.String())
+			}
+			if gotLimMem.Cmp(wantLimMem) != 0 {
+				t.Errorf("Memory limit = %s, want %s", gotLimMem.String(), wantLimMem.String())
+			}
+
+			if gotReqCPU.Cmp(gotLimCPU) > 0 {
+				t.Errorf("CPU request (%s) exceeds limit (%s)", gotReqCPU.String(), gotLimCPU.String())
+			}
+			if gotReqMem.Cmp(gotLimMem) > 0 {
+				t.Errorf("Memory request (%s) exceeds limit (%s)", gotReqMem.String(), gotLimMem.String())
+			}
+			if tc.wantBurstable {
+				if gotReqCPU.Cmp(gotLimCPU) >= 0 || gotReqMem.Cmp(gotLimMem) >= 0 {
+					t.Errorf("expected Burstable QoS (Requests < Limits), got CPU %s/%s Mem %s/%s",
+						gotReqCPU.String(), gotLimCPU.String(), gotReqMem.String(), gotLimMem.String())
+				}
+			}
+		})
+	}
+}
+
+func TestGenerateSessionID_ConcurrentUniqueness(t *testing.T) {
+	const goroutines = 64
+	const perGoroutine = 100
+	const total = goroutines * perGoroutine
+
+	idFormat := regexp.MustCompile(`^[0-9]+-[0-9a-f]{8}$`)
+	results := make(chan string, total)
+
+	var wg sync.WaitGroup
+	wg.Add(goroutines)
+	for g := 0; g < goroutines; g++ {
+		go func() {
+			defer wg.Done()
+			for i := 0; i < perGoroutine; i++ {
+				results <- generateSessionID()
+			}
+		}()
+	}
+	wg.Wait()
+	close(results)
+
+	seen := make(map[string]struct{}, total)
+	for id := range results {
+		if !idFormat.MatchString(id) {
+			t.Fatalf("unexpected sessionID format: %q", id)
+		}
+		if _, dup := seen[id]; dup {
+			t.Fatalf("duplicate sessionID generated under concurrency: %q", id)
+		}
+		seen[id] = struct{}{}
+	}
+	if len(seen) != total {
+		t.Fatalf("expected %d unique session IDs, got %d", total, len(seen))
 	}
 }
