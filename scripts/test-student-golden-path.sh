@@ -350,8 +350,13 @@ fi
 
 echo "  [diag] $(kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- sh -c "id user2; grep '^project1:' /var/lib/extrausers/group || true; ls -ld ${OUTPUT_DIR} ${COLLAB_TXT}" 2>&1 | tr '\n' ' ')"
 
-# user2 (member of project1, GID 2001) appends to collab file
-kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- su -s /bin/bash user2 -c "
+# Verify user2 is in project1 (GID 2001) in extrausers, then execute with primary group project1
+# (mirrors Portal PodSecurityContext runAsUser=1002, runAsGroup=2001 under NFSv4 manage-gids)
+if ! kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- id -G user2 2>/dev/null | tr ' ' '\n' | grep -qx "2001"; then
+    echo -e "  ${RED}❌ [FAIL] user2 is not a member of project1 (GID 2001) after WP05-B sync!${NC}"
+    exit 1
+fi
+kubectl exec -n slurm slurm-worker-slurmd-gpu-0 -c slurmd -- su -g project1 -s /bin/bash user2 -c "
     echo 'user2 collaborator edit ok' >> ${COLLAB_TXT}
 "
 echo -e "  ${GREEN}✅ [PASS] Teammate user2 successfully appended to project1 collaborative file.${NC}"
