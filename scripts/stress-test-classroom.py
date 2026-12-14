@@ -52,12 +52,7 @@ DISALLOWED_INTERACTIVE_NODES = {
 }
 
 STRESS_USER_PREFIX = "stress-u"
-STRESS_REAL_ACCOUNTS = (
-    ("user1", "project1"),
-    ("user2", "project2"),
-    ("user3", "project3"),
-    ("user4", "project3"),
-)
+STRESS_REAL_ACCOUNTS = (("user1", "project1"),)
 STRESS_SLURM_JOB_PREFIX = "stress-batch-"
 STRESS_SCRATCH_PREFIX = "/mnt/storage/scratch/stress-classroom-"
 DEFAULT_UNIVERSITY_JWT_SECRET = "mock-university-jwt-secret-shared-with-portal"
