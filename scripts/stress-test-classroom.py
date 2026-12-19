@@ -57,6 +57,36 @@ STRESS_SLURM_JOB_PREFIX = "stress-batch-"
 STRESS_SCRATCH_PREFIX = "/mnt/storage/scratch/stress-classroom-"
 DEFAULT_UNIVERSITY_JWT_SECRET = "mock-university-jwt-secret-shared-with-portal"
 DEFAULT_FALLBACK_LAB = "01_python_ml_basics.ipynb"
+DEFAULT_SLURM_CPU_JOBS = 6
+DEFAULT_SLURM_DRAIN_TIMEOUT = 45
+DEFAULT_VLLM_MODEL = "Qwen/Qwen3.5-0.8B"
+DEFAULT_VLLM_MAX_TOKENS = 128
+DEFAULT_VLLM_PROFILE = "realistic"
+
+VLLM_REALISTIC_TOPICS: Tuple[str, ...] = (
+    "gradient descent learning rate schedules and convergence",
+    "attention mechanisms in transformer architectures",
+    "bias-variance tradeoff with polynomial regression examples",
+    "cross-entropy loss versus mean squared error for classification",
+    "batch normalization versus layer normalization in deep networks",
+    "precision, recall, F1 score, and ROC-AUC under class imbalance",
+    "L1 and L2 regularization effects on model sparsity and weights",
+    "convolutional receptive fields and stride/padding calculations",
+    "overfitting diagnostics from training and validation loss curves",
+    "KV cache memory growth during autoregressive token decoding",
+    "cosine annealing with warmup in neural network optimization",
+    "embedding similarity search with HNSW vector indexing",
+)
+
+TERMINAL_FAILED_STATES = {
+    "FAILED",
+    "TIMEOUT",
+    "NODE_FAIL",
+    "OUT_OF_MEMORY",
+    "BOOT_FAIL",
+    "DEADLINE",
+    "PREEMPTED",
+}
 
 
 def utc_now_iso() -> str:
@@ -148,6 +178,11 @@ class HarnessConfig:
     dry_run: bool
     output_json: Optional[str]
     output_md: Optional[str]
+    slurm_cpu_jobs: int = DEFAULT_SLURM_CPU_JOBS
+    slurm_drain_timeout_sec: int = DEFAULT_SLURM_DRAIN_TIMEOUT
+    vllm_model: str = DEFAULT_VLLM_MODEL
+    vllm_max_tokens: int = DEFAULT_VLLM_MAX_TOKENS
+    vllm_profile: str = DEFAULT_VLLM_PROFILE
     telemetry_interval_sec: int = 5
     mem_avail_abort_pct: float = 10.0
     pod_fail_abort_pct: float = 20.0
@@ -397,7 +432,9 @@ class TelemetrySampler:
 
         mem_total = mem_kb.get("MemTotal", 0)
         mem_avail = mem_kb.get("MemAvailable", 0)
-        mem_avail_pct = round((mem_avail / mem_total) * 100.0, 2) if mem_total > 0 else None
+        mem_avail_pct = (
+            round((mem_avail / mem_total) * 100.0, 2) if mem_total > 0 else None
+        )
 
         iowait_pct: Optional[float] = None
         if cpu_line:
@@ -567,7 +604,10 @@ class CleanupReaper:
                         labels = item.get("metadata", {}).get("labels", {})
                         user = labels.get("user", "")
                         sid = labels.get("session-id", "")
-                        if user.startswith(STRESS_USER_PREFIX) or sid in session_ids_set:
+                        if (
+                            user.startswith(STRESS_USER_PREFIX)
+                            or sid in session_ids_set
+                        ):
                             pod_names.append(item["metadata"]["name"])
                             if sid:
                                 session_ids_set.add(sid)
@@ -577,7 +617,14 @@ class CleanupReaper:
             session_ids = sorted(session_ids_set)
             if pod_names:
                 self.cluster.kubectl(
-                    ["delete", "pod", "-n", "workload", "--ignore-not-found=true", "--wait=false"]
+                    [
+                        "delete",
+                        "pod",
+                        "-n",
+                        "workload",
+                        "--ignore-not-found=true",
+                        "--wait=false",
+                    ]
                     + pod_names,
                     timeout=30,
                 )
@@ -587,7 +634,15 @@ class CleanupReaper:
                     wait_deadline = time.monotonic() + 30.0
                     while time.monotonic() < wait_deadline:
                         chk = self.cluster.kubectl(
-                            ["get", "pods", "-n", "workload", "-l", "app=interactive-session", "--no-headers"],
+                            [
+                                "get",
+                                "pods",
+                                "-n",
+                                "workload",
+                                "-l",
+                                "app=interactive-session",
+                                "--no-headers",
+                            ],
                             timeout=10,
                         )
                         if chk.returncode == 0 and not chk.stdout.strip():
@@ -598,11 +653,13 @@ class CleanupReaper:
                 svcs = [f"svc-{sid}" for sid in session_ids]
                 ings = [f"ing-{sid}" for sid in session_ids]
                 self.cluster.kubectl(
-                    ["delete", "svc", "-n", "workload", "--ignore-not-found=true"] + svcs,
+                    ["delete", "svc", "-n", "workload", "--ignore-not-found=true"]
+                    + svcs,
                     timeout=20,
                 )
                 self.cluster.kubectl(
-                    ["delete", "ingress", "-n", "workload", "--ignore-not-found=true"] + ings,
+                    ["delete", "ingress", "-n", "workload", "--ignore-not-found=true"]
+                    + ings,
                     timeout=20,
                 )
                 summary["services_deleted"] = len(svcs)
@@ -799,7 +856,9 @@ def run_interactive_storm(
                     "status": eff_status,
                     "ready": True,
                     "latency_ms": elapsed_ms,
-                    "error": "" if eff_status == 302 else f"exceeded 20s SLO ({elapsed_ms}ms)",
+                    "error": ""
+                    if eff_status == 302
+                    else f"exceeded 20s SLO ({elapsed_ms}ms)",
                 }
             time.sleep(0.5)
 
@@ -821,13 +880,24 @@ def run_interactive_storm(
     created_sids = {r["session_id"] for r in results if r.get("session_id")}
     http_302 = sum(1 for r in results if r["status"] == 302)
     http_504 = sum(1 for r in results if r["status"] == 504)
-    http_5xx = sum(1 for r in results if 500 <= r["status"] < 600 and r["status"] != 504)
+    http_5xx = sum(
+        1 for r in results if 500 <= r["status"] < 600 and r["status"] != 504
+    )
     http_other = len(results) - http_302 - http_504 - http_5xx
     ready_latencies = [r["latency_ms"] for r in results if r.get("ready")]
 
     # Inspect pod placement and run brief CPU+RAM+NFS micro-workload inside launched pods
     pod_res = cluster.kubectl(
-        ["get", "pods", "-n", "workload", "-l", "app=interactive-session", "-o", "json"],
+        [
+            "get",
+            "pods",
+            "-n",
+            "workload",
+            "-l",
+            "app=interactive-session",
+            "-o",
+            "json",
+        ],
         timeout=20,
     )
     node_distribution: Dict[str, int] = {}
@@ -847,7 +917,10 @@ def run_interactive_storm(
                 node_name = item.get("spec", {}).get("nodeName") or "unscheduled"
                 phase = item.get("status", {}).get("phase", "Unknown")
                 node_distribution[node_name] = node_distribution.get(node_name, 0) + 1
-                if node_name not in ALLOWED_INTERACTIVE_NODES and node_name != "unscheduled":
+                if (
+                    node_name not in ALLOWED_INTERACTIVE_NODES
+                    and node_name != "unscheduled"
+                ):
                     placement_violations.append(
                         {"pod": pod_name, "user": user, "node": node_name}
                     )
@@ -920,32 +993,133 @@ def run_interactive_storm(
     }
 
 
+def resolve_slurm_cpu_jobs(configured: int, n_users: int) -> int:
+    """Resolve batch-cpu job count: 0 scales with step N, >0 is a fixed count."""
+    return n_users if configured == 0 else configured
+
+
+def parse_sbatch_job_ids(stdout: str) -> List[str]:
+    """Extract numeric Slurm job IDs from sbatch --parsable output."""
+    ids: List[str] = []
+    for line in stdout.splitlines():
+        jid = line.strip().split(";")[0]
+        if jid.isdigit():
+            ids.append(jid)
+    return ids
+
+
+def normalize_slurm_state(raw_state: str) -> str:
+    """Normalize Slurm state tokens such as 'CANCELLED+' or 'CANCELLED by 0'."""
+    token = raw_state.strip().split()[0] if raw_state.strip() else "UNKNOWN"
+    return token.rstrip("+").upper()
+
+
+def parse_sacct_terminal_states(stdout: str) -> Dict[str, str]:
+    """
+    Parse `sacct -n -P -j <ids> -o JobID,State` output into {job_id: normalized_state}.
+    Skips sub-step lines such as '.batch' and '.extern'.
+    """
+    states: Dict[str, str] = {}
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line or "|" not in line:
+            continue
+        jid, raw_state = line.split("|", 1)
+        jid = jid.strip()
+        if not jid or "." in jid:
+            continue
+        states[jid] = normalize_slurm_state(raw_state)
+    return states
+
+
+def build_vllm_prompt(idx: int, profile: str = DEFAULT_VLLM_PROFILE) -> str:
+    """
+    Build a unique per-student prompt so vLLM --enable-prefix-caching cannot
+    collapse concurrent requests onto a shared cached prefix.
+    """
+    student_tag = f"{STRESS_USER_PREFIX}{idx:02d}"
+    if profile == "smoke":
+        return f"[{student_tag} req-{idx}] Reply with OK."
+    topic = VLLM_REALISTIC_TOPICS[idx % len(VLLM_REALISTIC_TOPICS)]
+    return (
+        f"Student {student_tag} (exercise #{idx:02d}, seed={idx * 7919 + 13}): "
+        f"Explain {topic} concisely in numbered bullet points with one small Python "
+        f"or math example suitable for an undergraduate AI engineering lab."
+    )
+
+
+def discover_vllm_model(
+    traefik_https_port: int, vllm_secret: Optional[bytes]
+) -> str:
+    """Best-effort auto-discovery via GET /v1/models, falling back to DEFAULT_VLLM_MODEL."""
+    headers: Dict[str, str] = {}
+    if vllm_secret:
+        token = make_vllm_jwt(f"{STRESS_USER_PREFIX}00", vllm_secret)
+        headers["Authorization"] = f"Bearer {token}"
+    code, _, raw, _ = http_request(
+        "127.0.0.1",
+        traefik_https_port,
+        "GET",
+        "/v1/models",
+        headers=headers,
+        use_https=True,
+        timeout=10.0,
+    )
+    if code == 200:
+        try:
+            data = json.loads(raw.decode("utf-8"))
+            models = data.get("data", [])
+            if models and isinstance(models, list) and models[0].get("id"):
+                return str(models[0]["id"])
+        except Exception:
+            pass
+    return DEFAULT_VLLM_MODEL
+
+
 def run_slurm_batch_saturation(
-    n_cpu_jobs: int, cluster: ClusterClient
+    n_cpu_jobs: int,
+    cluster: ClusterClient,
+    drain_timeout_sec: int = DEFAULT_SLURM_DRAIN_TIMEOUT,
 ) -> Dict[str, Any]:
     """
-    Submits parallel batch-cpu jobs via sbatch on slurm-controller-0 as user1/project1
-    plus 1 active + 1 queued batch-gpu job on .41; tracks queue wait & completion.
+    Submits batch-cpu jobs as a single sbatch --array job plus 2 batch-gpu jobs
+    (1 active + 1 queued on .41 / RTX 3060 Ti) via `kubectl exec` inside
+    slurm-controller-0 (slurmctld container identity, typically root).
+    Tracks drain via squeue (never treating squeue errors as completion) and
+    verifies terminal states via sacct.
     """
     submit_t0 = time.perf_counter()
-    job_ids: List[str] = []
+    cpu_job_ids: List[str] = []
     gpu_job_ids: List[str] = []
+    submission_errors: List[str] = []
+    squeue_errors: List[str] = []
+    sacct_errors: List[str] = []
 
-    cpu_script = (
-        f"for i in $(seq 1 {n_cpu_jobs}); do "
-        f"sbatch --parsable --partition=batch-cpu "
-        f"--job-name={STRESS_SLURM_JOB_PREFIX}cpu-$i --cpus-per-task=1 --mem=512M --time=00:02:00 "
-        f"--output=/dev/null --wrap='sleep 5 && hostname'; done"
-    )
-    res_cpu = cluster.kubectl(
-        ["exec", "-n", "slurm", "slurm-controller-0", "-c", "slurmctld", "--", "sh", "-c", cpu_script],
-        timeout=30,
-    )
-    if res_cpu.returncode == 0:
-        for line in res_cpu.stdout.splitlines():
-            jid = line.strip().split(";")[0]
-            if jid.isdigit():
-                job_ids.append(jid)
+    if n_cpu_jobs > 0:
+        cpu_script = (
+            f"sbatch --parsable --partition=batch-cpu --array=1-{n_cpu_jobs} "
+            f"--job-name={STRESS_SLURM_JOB_PREFIX}cpu --cpus-per-task=1 --mem=512M "
+            f"--time=00:02:00 --output=/dev/null --wrap='sleep 5 && hostname'"
+        )
+        res_cpu = cluster.kubectl(
+            [
+                "exec",
+                "-n",
+                "slurm",
+                "slurm-controller-0",
+                "-c",
+                "slurmctld",
+                "--",
+                "sh",
+                "-c",
+                cpu_script,
+            ],
+            timeout=30,
+        )
+        cpu_job_ids = parse_sbatch_job_ids(res_cpu.stdout)
+        if res_cpu.returncode != 0:
+            err = (res_cpu.stderr or "").strip() or f"exit {res_cpu.returncode}"
+            submission_errors.append(f"batch-cpu sbatch failed: {err[:160]}")
 
     gpu_script = (
         f"for i in 1 2; do "
@@ -954,19 +1128,38 @@ def run_slurm_batch_saturation(
         f"--output=/dev/null --wrap='nvidia-smi -L && sleep 8'; done"
     )
     res_gpu = cluster.kubectl(
-        ["exec", "-n", "slurm", "slurm-controller-0", "-c", "slurmctld", "--", "sh", "-c", gpu_script],
+        [
+            "exec",
+            "-n",
+            "slurm",
+            "slurm-controller-0",
+            "-c",
+            "slurmctld",
+            "--",
+            "sh",
+            "-c",
+            gpu_script,
+        ],
         timeout=30,
     )
-    if res_gpu.returncode == 0:
-        for line in res_gpu.stdout.splitlines():
-            jid = line.strip().split(";")[0]
-            if jid.isdigit():
-                gpu_job_ids.append(jid)
+    gpu_job_ids = parse_sbatch_job_ids(res_gpu.stdout)
+    if res_gpu.returncode != 0:
+        err = (res_gpu.stderr or "").strip() or f"exit {res_gpu.returncode}"
+        submission_errors.append(f"batch-gpu sbatch failed: {err[:160]}")
 
-    all_ids = job_ids + gpu_job_ids
-    completed = 0
-    deadline = time.monotonic() + 45.0
-    while all_ids and time.monotonic() < deadline:
+    if len(cpu_job_ids) == 1 and n_cpu_jobs > 1:
+        cpu_task_ids = [f"{cpu_job_ids[0]}_{i}" for i in range(1, n_cpu_jobs + 1)]
+    else:
+        cpu_task_ids = list(cpu_job_ids)
+    expected_task_ids = cpu_task_ids + list(gpu_job_ids)
+    all_base_ids = cpu_job_ids + gpu_job_ids
+
+    drained = False
+    timed_out = False
+    last_active_ids: Optional[set[str]] = None
+    deadline = time.monotonic() + float(drain_timeout_sec)
+
+    while all_base_ids:
         q_res = cluster.kubectl(
             [
                 "exec",
@@ -978,24 +1171,104 @@ def run_slurm_batch_saturation(
                 "--",
                 "squeue",
                 "-h",
+                "-r",
                 "-j",
-                ",".join(all_ids),
+                ",".join(all_base_ids),
                 "-o",
                 "%i %T",
             ],
             timeout=15,
         )
-        active_lines = [l for l in q_res.stdout.splitlines() if l.strip()] if q_res.returncode == 0 else []
-        if not active_lines:
-            completed = len(all_ids)
+        if q_res.returncode != 0:
+            err = (q_res.stderr or "").strip() or f"exit {q_res.returncode}"
+            squeue_errors.append(err[:160])
+        else:
+            active_ids: set[str] = set()
+            for line in q_res.stdout.splitlines():
+                line = line.strip()
+                if line:
+                    active_ids.add(line.split()[0])
+            last_active_ids = active_ids
+            if not active_ids:
+                drained = True
+                break
+
+        if time.monotonic() >= deadline:
+            timed_out = True
             break
         time.sleep(3)
 
+    # Verify terminal states via sacct when any job IDs were submitted
+    sacct_states: Dict[str, str] = {}
+    if all_base_ids:
+        sa_res = cluster.kubectl(
+            [
+                "exec",
+                "-n",
+                "slurm",
+                "slurm-controller-0",
+                "-c",
+                "slurmctld",
+                "--",
+                "sacct",
+                "-n",
+                "-P",
+                "-j",
+                ",".join(all_base_ids),
+                "-o",
+                "JobID,State",
+            ],
+            timeout=20,
+        )
+        if sa_res.returncode != 0:
+            err = (sa_res.stderr or "").strip() or f"exit {sa_res.returncode}"
+            sacct_errors.append(err[:160])
+        else:
+            sacct_states = parse_sacct_terminal_states(sa_res.stdout)
+
+    completed = 0
+    failed = 0
+    cancelled = 0
+    still_active = 0
+    unknown = 0
+    state_counts: Dict[str, int] = {}
+
+    for tid in expected_task_ids:
+        st = sacct_states.get(tid)
+        if st == "COMPLETED":
+            completed += 1
+        elif st in TERMINAL_FAILED_STATES:
+            failed += 1
+        elif st == "CANCELLED":
+            cancelled += 1
+        elif st in ("RUNNING", "PENDING", "COMPLETING", "CONFIGURING", "SUSPENDED"):
+            still_active += 1
+        elif last_active_ids is not None and tid in last_active_ids:
+            st = "ACTIVE"
+            still_active += 1
+        else:
+            st = "UNKNOWN"
+            unknown += 1
+        state_counts[st] = state_counts.get(st, 0) + 1
+
     elapsed_sec = round(time.perf_counter() - submit_t0, 2)
     return {
-        "cpu_jobs_submitted": len(job_ids),
+        "cpu_jobs_submitted": len(cpu_job_ids),
         "gpu_jobs_submitted": len(gpu_job_ids),
+        "cpu_tasks_expected": len(cpu_task_ids),
+        "gpu_tasks_expected": len(gpu_job_ids),
         "total_completed_within_window": completed,
+        "completed": completed,
+        "failed": failed,
+        "cancelled": cancelled,
+        "still_active": still_active,
+        "unknown": unknown,
+        "drained": drained,
+        "timed_out": timed_out,
+        "states": state_counts,
+        "submission_errors": submission_errors,
+        "squeue_errors": squeue_errors,
+        "sacct_errors": sacct_errors,
         "elapsed_sec": elapsed_sec,
     }
 
@@ -1005,6 +1278,9 @@ def run_central_services_contention(
     traefik_https_port: int,
     vllm_secret: Optional[bytes],
     skip_vllm: bool,
+    vllm_model: str = DEFAULT_VLLM_MODEL,
+    vllm_max_tokens: int = DEFAULT_VLLM_MAX_TOKENS,
+    vllm_profile: str = DEFAULT_VLLM_PROFILE,
 ) -> Dict[str, Any]:
     """
     Concurrently probes Qdrant, MLflow, and L40 vLLM through Traefik HTTPS.
@@ -1019,7 +1295,12 @@ def run_central_services_contention(
 
     def probe_qdrant(idx: int) -> Tuple[int, float]:
         code, _, _, lat = http_request(
-            "127.0.0.1", traefik_https_port, "GET", "/qdrant/collections", use_https=True, timeout=15.0
+            "127.0.0.1",
+            traefik_https_port,
+            "GET",
+            "/qdrant/collections",
+            use_https=True,
+            timeout=15.0,
         )
         return code, lat
 
@@ -1040,9 +1321,11 @@ def run_central_services_contention(
         token = make_vllm_jwt(f"{STRESS_USER_PREFIX}{idx:02d}", vllm_secret)
         payload = json.dumps(
             {
-                "model": "Qwen/Qwen3.5-0.8B",
-                "messages": [{"role": "user", "content": "Reply with OK."}],
-                "max_tokens": 8,
+                "model": vllm_model,
+                "messages": [
+                    {"role": "user", "content": build_vllm_prompt(idx, vllm_profile)}
+                ],
+                "max_tokens": vllm_max_tokens,
                 "temperature": 0.0,
             }
         ).encode("utf-8")
@@ -1168,7 +1451,10 @@ def build_dry_run_report(cfg: HarnessConfig) -> Dict[str, Any]:
                     "http_other": 0,
                     "failure_pct": 0.0,
                     "ready_latency_ms": {"p50": 0.0, "p95": 0.0, "max": 0.0},
-                    "node_distribution": {"ai-worker2": n // 2, "ai-worker3": n - (n // 2)},
+                    "node_distribution": {
+                        "ai-worker2": n // 2,
+                        "ai-worker3": n - (n // 2),
+                    },
                     "placement_violations": [],
                     "micro_workload": {
                         "pods_sampled": min(5, n),
@@ -1178,9 +1464,29 @@ def build_dry_run_report(cfg: HarnessConfig) -> Dict[str, Any]:
                     },
                 },
                 "slurm_batch": {
-                    "cpu_jobs_submitted": min(n, 6),
+                    "cpu_jobs_submitted": 1
+                    if resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n) > 0
+                    else 0,
                     "gpu_jobs_submitted": 2,
-                    "total_completed_within_window": min(n, 6) + 2,
+                    "cpu_tasks_expected": resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n),
+                    "gpu_tasks_expected": 2,
+                    "total_completed_within_window": resolve_slurm_cpu_jobs(
+                        cfg.slurm_cpu_jobs, n
+                    )
+                    + 2,
+                    "completed": resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n) + 2,
+                    "failed": 0,
+                    "cancelled": 0,
+                    "still_active": 0,
+                    "unknown": 0,
+                    "drained": True,
+                    "timed_out": False,
+                    "states": {
+                        "COMPLETED": resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n) + 2
+                    },
+                    "submission_errors": [],
+                    "squeue_errors": [],
+                    "sacct_errors": [],
                     "elapsed_sec": 0.0,
                 },
                 "central_services": {
@@ -1190,7 +1496,9 @@ def build_dry_run_report(cfg: HarnessConfig) -> Dict[str, Any]:
                         "skipped": cfg.skip_vllm,
                         "probes": 0 if cfg.skip_vllm else n,
                         "http_200": 0 if cfg.skip_vllm else min(n, 15),
-                        "traefik_429_inflight_or_ratelimit": 0 if cfg.skip_vllm else max(0, n - 15),
+                        "traefik_429_inflight_or_ratelimit": 0
+                        if cfg.skip_vllm
+                        else max(0, n - 15),
                         "l40_5xx": 0,
                         "other_errors": 0,
                         "latency_ms_p50": None,
@@ -1218,7 +1526,18 @@ def build_dry_run_report(cfg: HarnessConfig) -> Dict[str, Any]:
             "steps": cfg.steps,
             "hold_sec": cfg.hold_sec,
             "skip_vllm": cfg.skip_vllm,
-            "jwt_zero_db_pollution_claim": {"sub": "stress-u01..uNN", "prj": "project1", "role": "student"},
+            "slurm_cpu_jobs": cfg.slurm_cpu_jobs,
+            "slurm_drain_timeout_sec": cfg.slurm_drain_timeout_sec,
+            "vllm_probe": {
+                "model": cfg.vllm_model or DEFAULT_VLLM_MODEL,
+                "max_tokens": cfg.vllm_max_tokens,
+                "profile": cfg.vllm_profile,
+            },
+            "jwt_zero_db_pollution_claim": {
+                "sub": "stress-u01..uNN",
+                "prj": "project1",
+                "role": "student",
+            },
             "allowed_interactive_nodes": sorted(ALLOWED_INTERACTIVE_NODES),
         },
         "steps": steps_preview,
@@ -1252,7 +1571,9 @@ def parse_args(argv: Optional[List[str]] = None) -> HarnessConfig:
     )
     parser.add_argument(
         "--kubeconfig",
-        default=os.environ.get("KUBECONFIG", os.path.expanduser("~/.kube/config-proxmox")),
+        default=os.environ.get(
+            "KUBECONFIG", os.path.expanduser("~/.kube/config-proxmox")
+        ),
         help="Path to kubeconfig (default: $KUBECONFIG or ~/.kube/config-proxmox)",
     )
     parser.add_argument(
@@ -1274,6 +1595,41 @@ def parse_args(argv: Optional[List[str]] = None) -> HarnessConfig:
         "--skip-vllm",
         action="store_true",
         help="Skip L40 vLLM probes (e.g. during GPU maintenance)",
+    )
+    parser.add_argument(
+        "--slurm-cpu-jobs",
+        type=int,
+        default=DEFAULT_SLURM_CPU_JOBS,
+        help=(
+            f"Number of batch-cpu array tasks per step (default: {DEFAULT_SLURM_CPU_JOBS}; "
+            "0 = scale with step N to test queue backpressure past 28 CPU slots)"
+        ),
+    )
+    parser.add_argument(
+        "--slurm-drain-timeout",
+        type=int,
+        default=DEFAULT_SLURM_DRAIN_TIMEOUT,
+        help=f"Seconds to wait for Slurm batch jobs to drain per step (default: {DEFAULT_SLURM_DRAIN_TIMEOUT})",
+    )
+    parser.add_argument(
+        "--vllm-model",
+        default=DEFAULT_VLLM_MODEL,
+        help=(
+            f"Model ID for vLLM chat probes (default: {DEFAULT_VLLM_MODEL}; "
+            "pass empty string '' to auto-discover from /v1/models)"
+        ),
+    )
+    parser.add_argument(
+        "--vllm-max-tokens",
+        type=int,
+        default=DEFAULT_VLLM_MAX_TOKENS,
+        help=f"max_tokens per vLLM probe request (default: {DEFAULT_VLLM_MAX_TOKENS})",
+    )
+    parser.add_argument(
+        "--vllm-profile",
+        choices=["smoke", "realistic"],
+        default=DEFAULT_VLLM_PROFILE,
+        help=f"Prompt profile for vLLM probes (default: {DEFAULT_VLLM_PROFILE})",
     )
     parser.add_argument(
         "--dry-run",
@@ -1298,6 +1654,12 @@ def parse_args(argv: Optional[List[str]] = None) -> HarnessConfig:
             raise ValueError("steps must be positive integers")
     except ValueError as exc:
         parser.error(f"Invalid --steps value: {exc}")
+    if ns.slurm_cpu_jobs < 0:
+        parser.error("--slurm-cpu-jobs must be >= 0 (0 scales with N)")
+    if ns.slurm_drain_timeout <= 0:
+        parser.error("--slurm-drain-timeout must be > 0")
+    if ns.vllm_max_tokens <= 0:
+        parser.error("--vllm-max-tokens must be > 0")
 
     return HarnessConfig(
         steps=steps,
@@ -1311,6 +1673,11 @@ def parse_args(argv: Optional[List[str]] = None) -> HarnessConfig:
         dry_run=ns.dry_run,
         output_json=ns.output_json,
         output_md=ns.output_md,
+        slurm_cpu_jobs=ns.slurm_cpu_jobs,
+        slurm_drain_timeout_sec=ns.slurm_drain_timeout,
+        vllm_model=ns.vllm_model,
+        vllm_max_tokens=ns.vllm_max_tokens,
+        vllm_profile=ns.vllm_profile,
     )
 
 
@@ -1346,7 +1713,9 @@ def main(argv: Optional[List[str]] = None) -> int:
     )
 
     def handle_signal(signum: int, _frame: Any) -> None:
-        sys.stderr.write(f"\n[reaper] Caught signal {signum}; cleaning up stress resources...\n")
+        sys.stderr.write(
+            f"\n[reaper] Caught signal {signum}; cleaning up stress resources...\n"
+        )
         telemetry.stop()
         reaper.reap_stress_resources(stop_port_forwards=True)
         sys.exit(128 + signum)
@@ -1365,6 +1734,13 @@ def main(argv: Optional[List[str]] = None) -> int:
             "steps": cfg.steps,
             "hold_sec": cfg.hold_sec,
             "skip_vllm": cfg.skip_vllm,
+            "slurm_cpu_jobs": cfg.slurm_cpu_jobs,
+            "slurm_drain_timeout_sec": cfg.slurm_drain_timeout_sec,
+            "vllm_probe": {
+                "model": cfg.vllm_model or DEFAULT_VLLM_MODEL,
+                "max_tokens": cfg.vllm_max_tokens,
+                "profile": cfg.vllm_profile,
+            },
             "jwt_zero_db_pollution_claim": {
                 "sub": "stress-u01..uNN",
                 "prj": "project1",
@@ -1397,12 +1773,21 @@ def main(argv: Optional[List[str]] = None) -> int:
         lab_path = cfg.lab or discover_lab(portal_host, portal_port, uni_secret)
         report["metadata"]["lab"] = lab_path
 
+        resolved_vllm_model = cfg.vllm_model
+        if not cfg.skip_vllm and not resolved_vllm_model:
+            resolved_vllm_model = discover_vllm_model(traefik_https_port, vllm_secret)
+        report["metadata"]["vllm_probe"]["model"] = (
+            resolved_vllm_model or DEFAULT_VLLM_MODEL
+        )
+
         telemetry.start()
         n_max = 0
 
         for n in cfg.steps:
             sys.stderr.write(f"\n[stress] === Step N={n} (lab={lab_path}) ===\n")
             start_sample_idx = len(telemetry.samples)
+
+            cpu_jobs = resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n)
 
             # Run interactive storm, Slurm batch saturation, and central services contention
             with concurrent.futures.ThreadPoolExecutor(max_workers=3) as ex:
@@ -1416,13 +1801,21 @@ def main(argv: Optional[List[str]] = None) -> int:
                     cluster,
                     reaper,
                 )
-                fut_slurm = ex.submit(run_slurm_batch_saturation, min(n, 6), cluster)
+                fut_slurm = ex.submit(
+                    run_slurm_batch_saturation,
+                    cpu_jobs,
+                    cluster,
+                    cfg.slurm_drain_timeout_sec,
+                )
                 fut_svc = ex.submit(
                     run_central_services_contention,
                     n,
                     traefik_https_port,
                     vllm_secret,
                     cfg.skip_vllm,
+                    resolved_vllm_model or DEFAULT_VLLM_MODEL,
+                    cfg.vllm_max_tokens,
+                    cfg.vllm_profile,
                 )
 
                 inter_res = fut_inter.result()
