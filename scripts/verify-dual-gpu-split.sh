@@ -14,6 +14,7 @@ export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 DUAL_GPU_HOLD_SEC="${DUAL_GPU_HOLD_SEC:-60}"
 DUAL_GPU_POLL_SEC="${DUAL_GPU_POLL_SEC:-2}"
 DUAL_GPU_PENDING_CHECKS="${DUAL_GPU_PENDING_CHECKS:-3}"
+DUAL_GPU_REASON_WAIT_SEC="${DUAL_GPU_REASON_WAIT_SEC:-15}"
 DUAL_GPU_MAX_LATENCY_SEC="${DUAL_GPU_MAX_LATENCY_SEC:-15}"
 DUAL_GPU_BURST_COUNT="${DUAL_GPU_BURST_COUNT:-4}"
 
@@ -274,6 +275,25 @@ if echo "$vllm_pod_nodes" | grep -qw "ai-sandbox-gpu02"; then
   fail "Found vllm pod placed on compute node ai-sandbox-gpu02 ($vllm_pod_nodes)"
 fi
 echo "  ✅ Inference -> Compute guard: deploy/vllm pinned to ai-sandbox-gpu-vm; 0 vllm pods on ai-sandbox-gpu02."
+
+# Wait briefly for Slurm's scheduler pass to classify a freshly submitted
+# PENDING job from transient reason='None' to 'Resources'.
+reason_deadline=$(( $(date +%s) + DUAL_GPU_REASON_WAIT_SEC ))
+while true; do
+  j2_info=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- squeue -h -j "$JOB2_ID" -o "%T|%R" 2>/dev/null | tr -d '[:space:]' || true)
+  j2_state=$(echo "$j2_info" | cut -d'|' -f1)
+  j2_reason=$(echo "$j2_info" | cut -d'|' -f2)
+  j2_reason="${j2_reason#(}"
+  j2_reason="${j2_reason%)}"
+  [ "$j2_state" = "PENDING" ] || fail "Job #2 ($JOB2_ID) transitioned to state='$j2_state' while waiting for Slurm scheduling reason (expected 'PENDING')"
+  if [ "$j2_reason" != "None" ] && [ -n "$j2_reason" ]; then
+    break
+  fi
+  if [ "$(date +%s)" -ge "$reason_deadline" ]; then
+    break
+  fi
+  sleep "$DUAL_GPU_POLL_SEC"
+done
 
 for check_idx in $(seq 1 "$DUAL_GPU_PENDING_CHECKS"); do
   j2_info=$(kubectl exec -n slurm slurm-controller-0 -c slurmctld -- squeue -h -j "$JOB2_ID" -o "%T|%R" 2>/dev/null | tr -d '[:space:]' || true)
