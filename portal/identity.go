@@ -198,6 +198,17 @@ func (im *IdentityManager) seedBaseline() error {
 		}
 	}
 
+	// Seed baseline cross-project collaborator (user2 in project1, matching init-storage.sh & seed-demo-users.sh)
+	if im.driver == "postgres" {
+		if _, err := im.db.Exec(`INSERT INTO portal_memberships (project_id, student_id) VALUES ($1, $2) ON CONFLICT (project_id, student_id) DO NOTHING;`, "project1", "user2"); err != nil {
+			return err
+		}
+	} else {
+		if _, err := im.db.Exec(`INSERT OR IGNORE INTO portal_memberships (project_id, student_id) VALUES (?, ?);`, "project1", "user2"); err != nil {
+			return err
+		}
+	}
+
 	return nil
 }
 

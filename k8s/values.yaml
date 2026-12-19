@@ -37,6 +37,8 @@ configFiles:
     ConstrainSwapSpace=yes
 
     '
+  gres.conf: |
+    NodeName=slurmd-gpu-0 Name=gpu File=/dev/nvidia0
 prologSlurmctldScripts: {}
 epilogSlurmctldScripts: {}
 prologScripts: {}
@@ -169,10 +171,8 @@ controller:
     AccountingStorageTRES=cpu,mem,energy,node,billing,fs/disk,vmem,pages,gres/gpu
     NodeName=ai-sandbox-gpu-vm Gres=gpu:1
 
-    PartitionName=batch-cpu Nodes=slurmd-cpu,ai-worker1 MaxTime=1-00:00:00 OverSubscribe=YES PreemptMode=OFF PriorityTier=1 State=UP
-    PartitionName=batch-gpu Nodes=slurmd-gpu MaxTime=7-00:00:00 OverSubscribe=YES PreemptMode=OFF PriorityTier=1 State=UP
     PartitionName=inference Nodes=ai-sandbox-gpu-vm MaxTime=12:00:00 OverSubscribe=YES PreemptMode=OFF PriorityTier=3 State=UP
-    PartitionName=interactive Nodes=slurmd-cpu,slurmd-gpu,ai-worker1 Default=YES MaxTime=02:00:00 OverSubscribe=YES PreemptMode=OFF PriorityTier=2 State=UP
+    PartitionName=interactive Nodes=ai-worker2,ai-worker3 Default=YES MaxTime=02:00:00 OverSubscribe=YES PreemptMode=OFF PriorityTier=2 State=UP
   extraConfMap: {}
   metadata: {}
   podSpec:
@@ -311,8 +311,8 @@ nodesets:
   slurmd-cpu:
     enabled: true
     scalingMode: StatefulSet
-    replicas: 2
-    oversubscribeNode: true
+    replicas: 3
+    oversubscribeNode: false
     taintKubeNodes: false
     workloadDisruptionProtection: true
     ordinalPadding: 0
@@ -360,7 +360,7 @@ nodesets:
       resources: {}
       initContainers: []
       nodeSelector:
-        kubernetes.io/hostname: ai-worker1
+        workload-role: cpu-compute
       affinity: {}
       tolerations:
       - key: "slinky.slurm.net/managed-node"
@@ -438,10 +438,9 @@ nodesets:
           claimName: slinky-storage-pvc
 partitions:
   interactive:
-    enabled: true
+    enabled: false
     nodesets:
     - slurmd-cpu
-    - slurmd-gpu
     config: null
     configMap:
       State: UP
@@ -464,7 +463,6 @@ partitions:
   batch-gpu:
     enabled: true
     nodesets:
-    - slurmd-cpu
     - slurmd-gpu
     config: null
     configMap:
@@ -474,7 +472,7 @@ partitions:
       PreemptMode: 'OFF'
       PriorityTier: '1'
   inference:
-    enabled: true
+    enabled: false
     nodesets:
     - slurmd-gpu
     config: null

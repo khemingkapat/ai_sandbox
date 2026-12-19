@@ -24,7 +24,6 @@ spec:
       - name: portal
         image: hpc-portal:local
         imagePullPolicy: IfNotPresent
-        command: ["/mnt/storage/common/bin/hpc-portal"]
         workingDir: /app
         ports:
         - containerPort: 8080

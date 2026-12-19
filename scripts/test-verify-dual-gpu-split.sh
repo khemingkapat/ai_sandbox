@@ -611,6 +611,8 @@ def handle_exec(args: list) -> int:
                 # Job #2
                 if SCENARIO == "job2_spills_running":
                     jobs["jobs"][jid] = {"state": "RUNNING", "reason": "None", "node": "slurmd-gpu-0"}
+                elif SCENARIO == "job2_transient_none_reason":
+                    jobs["jobs"][jid] = {"state": "PENDING", "reason": "None", "node": "", "none_polls_left": 2}
                 else:
                     jobs["jobs"][jid] = {"state": "PENDING", "reason": "Resources", "node": ""}
 
@@ -619,16 +621,26 @@ def handle_exec(args: list) -> int:
             return 0
 
         if "squeue" in cmd_str:
-            jobs = load_jobs()["jobs"]
+            state_data = load_jobs()
+            jobs = state_data["jobs"]
+            mutated = False
             for jid, info in jobs.items():
                 if "-j" in cmd_str and jid not in cmd_str:
                     continue
+                reason = info["reason"]
+                if info.get("none_polls_left", 0) > 0:
+                    info["none_polls_left"] -= 1
+                    if info["none_polls_left"] == 0:
+                        info["reason"] = "Resources"
+                    mutated = True
                 if "%T|%R" in cmd_str:
-                    print(f"{info['state']}|{info['reason']}")
+                    print(f"{info['state']}|{reason}")
                 elif "%i|%T|%R" in cmd_str:
-                    print(f"{jid}|{info['state']}|{info['reason']}")
+                    print(f"{jid}|{info['state']}|{reason}")
                 else:
-                    print(f"{jid} batch-gpu {info['state']} {info['reason']} {info['node']}")
+                    print(f"{jid} batch-gpu {info['state']} {reason} {info['node']}")
+            if mutated:
+                save_jobs(state_data)
             return 0
 
         if "scancel" in cmd_str:
@@ -883,6 +895,9 @@ run_probe_case "ac4a_vllm_on_gpu02" "vllm_on_gpu02" 1 "" "false" || true
 
 # AC #4b: 2nd batch-gpu job spills/runs instead of PENDING -> exit 1 + scancel
 run_probe_case "ac4b_job2_spills_running" "job2_spills_running" 1 "" "true" || true
+
+# AC #4c: 2nd batch-gpu job transiently reports PENDING (None) before Slurm classifies Resources -> exit 0
+run_probe_case "ac4c_job2_transient_none_reason" "job2_transient_none_reason" 0 "remained PENDING \(Resources\)" "false" || true
 
 # AC #5: Stage 2 CI wiring in verify-ci-hardware.sh
 run_ci_case "ac5a_ci_both_gpus" 4 1 "false" 0 "before_golden" || true

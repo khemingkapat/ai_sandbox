@@ -886,7 +886,7 @@ func submitJob(c echo.Context) error {
 			if uCtx, ok := c.Get("unified_user").(*UnifiedUserContext); ok && uCtx != nil && uCtx.Role != "" {
 				role = uCtx.Role
 			}
-			sessionID := fmt.Sprintf("%d", time.Now().UnixMilli())
+			sessionID := generateSessionID()
 			proxyURL, err := sessionManager.CreateSession(context.Background(), targetApp, finalSlurmArgs, username, project, sessionID, role)
 			if err != nil {
 				return c.String(http.StatusInternalServerError, "Failed to create interactive session: "+err.Error())

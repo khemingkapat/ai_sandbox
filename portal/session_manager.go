@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"os"
@@ -9,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	corev1 "k8s.io/api/core/v1"
 	netv1 "k8s.io/api/networking/v1"
@@ -52,6 +56,36 @@ func (sm *SessionManager) lockUserProject(username, project string) func() {
 
 // labsStaffGID is the supplemental group ID granted to instructor/admin pods for RW curriculum authoring.
 const labsStaffGID int64 = 2999
+
+var sessionIDFallbackCounter atomic.Uint64
+
+// generateSessionID creates a collision-free, DNS-label-safe session identifier
+// combining millisecond timestamp with 4 bytes of cryptographic randomness.
+func generateSessionID() string {
+	var buf [4]byte
+	if _, err := rand.Read(buf[:]); err == nil {
+		return fmt.Sprintf("%d-%s", time.Now().UnixMilli(), hex.EncodeToString(buf[:]))
+	}
+	return fmt.Sprintf("%d-%08x", time.Now().UnixMilli(), sessionIDFallbackCounter.Add(1))
+}
+
+func interactiveCPURequest() resource.Quantity {
+	if raw := strings.TrimSpace(os.Getenv("INTERACTIVE_CPU_REQUEST")); raw != "" {
+		if q, err := resource.ParseQuantity(raw); err == nil && q.Sign() > 0 {
+			return q
+		}
+	}
+	return resource.MustParse("1")
+}
+
+func interactiveMemRequest() resource.Quantity {
+	if raw := strings.TrimSpace(os.Getenv("INTERACTIVE_MEM_REQUEST")); raw != "" {
+		if q, err := resource.ParseQuantity(raw); err == nil && q.Sign() > 0 {
+			return q
+		}
+	}
+	return resource.MustParse("1Gi")
+}
 
 // NewSessionManager initializes a new SessionManager using the in-cluster configuration.
 func NewSessionManager(namespace, traefikDir string) (*SessionManager, error) {
@@ -225,15 +259,23 @@ func (sm *SessionManager) CreateSession(ctx context.Context, manifest *AppManife
 	}
 
 	if cpus, ok := slurmArgs["cpus-per-task"]; ok {
-		if q, err := resource.ParseQuantity(cpus); err == nil {
-			pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = q
-			pod.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU] = q
+		if limit, err := resource.ParseQuantity(cpus); err == nil {
+			req := interactiveCPURequest()
+			if req.Cmp(limit) > 0 {
+				req = limit.DeepCopy()
+			}
+			pod.Spec.Containers[0].Resources.Requests[corev1.ResourceCPU] = req
+			pod.Spec.Containers[0].Resources.Limits[corev1.ResourceCPU] = limit
 		}
 	}
 	if mem, ok := slurmArgs["mem"]; ok {
-		if q, err := resource.ParseQuantity(mem); err == nil {
-			pod.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = q
-			pod.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = q
+		if limit, err := resource.ParseQuantity(mem); err == nil {
+			req := interactiveMemRequest()
+			if req.Cmp(limit) > 0 {
+				req = limit.DeepCopy()
+			}
+			pod.Spec.Containers[0].Resources.Requests[corev1.ResourceMemory] = req
+			pod.Spec.Containers[0].Resources.Limits[corev1.ResourceMemory] = limit
 		}
 	}
 

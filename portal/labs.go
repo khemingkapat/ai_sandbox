@@ -286,7 +286,7 @@ func handleLaunchLab(c echo.Context) error {
 			unlock()
 			return c.String(http.StatusInternalServerError, "JupyterLab manifest not found")
 		}
-		sessionID = fmt.Sprintf("%d", time.Now().UnixMilli())
+		sessionID = generateSessionID()
 		basePath, err = sessionManager.CreateSession(ctx, manifest, nil, username, project, sessionID, role)
 		if err != nil {
 			unlock()
