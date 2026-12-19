@@ -75,6 +75,11 @@
           kubectl
           kubernetes-helm
           go
+          gopls
+          gofumpt
+          python3
+          pyright
+          ruff
           # kup
           # kdown
           kstat
