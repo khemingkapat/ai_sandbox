@@ -97,7 +97,8 @@ data:
             burst: 5
             period: 1m
             sourceCriterion:
-              ipStrategy: {}
+              ipStrategy:
+                depth: 0
         vllm-inflight:
           inFlightReq:
             amount: 30
