@@ -1,6 +1,6 @@
 # Unit Spec: WP09-B Wave 1 — Dual-Model vLLM (`v0.35.0`) on L40
 
-Status: approved
+Status: done
 
 ## Decision
 Split central L40 inference (`services` namespace, `ai-sandbox-gpu-vm`) from a single `vllm/vllm-openai:v0.31.0` Deployment into **two separate Deployments + Services** running **`vllm/vllm-openai:v0.35.0`** using the existing `timeSlicing.replicas: 4` device plugin (`k8s/nvidia-device-plugin.yaml`), with **serialized startup** (`vllm-fast` waits on `vllm-smart:8001/health`) to eliminate CUDA initialization races and stay inside `ai-sandbox-gpu-vm`'s `31 GiB` usable host RAM and `45.0 GiB` usable L40 VRAM:
@@ -72,4 +72,5 @@ Splitting `vllm-fast` and `vllm-smart` into two separate `Recreate` Deployments 
 None (Wave 2 LiteLLM uses a separate `litellm-postgres` StatefulSet per lead decision; Wave 3 adds CPU `BAAI/bge-m3`).
 
 ## Bolt Log
-- 2026-12-20: Inception & dual `pro` architectural audit completed; Wave 1 spec drafted (`Status: approved`) for Gate A+B approval.
+- 2026-12-20: Inception & dual `pro` architectural audit completed; Wave 1 spec approved (Gate A+B) and Gate C tests locked.
+- 2026-12-20: Implementation (`b69ea99`) + Gate D audit fixes (`37f3b86`) completed; all Stage 1 checks green (`go test -race`, `test-verify-dual-gpu-split.sh` 12/12, `test-wp09b-wave1.sh`, `lint-k8s.sh` 27/27). Gate D accepted locally; Stage 2 live L40 verification pending VPN/cluster access.
