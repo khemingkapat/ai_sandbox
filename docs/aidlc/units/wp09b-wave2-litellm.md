@@ -1,6 +1,6 @@
 # Unit Spec: WP09-B Wave 2 — Central LiteLLM Gateway, Dedicated Postgres & NetworkPolicies
 
-Status: tests-locked
+Status: done
 
 ## Decision
 Deploy a central **LiteLLM Proxy** (`services` namespace, `ai-worker1`, `:4000`) backed by a **dedicated `litellm-postgres` StatefulSet** (`ai-worker1`, `29.8 GiB` free RAM verified live on 2026-12-20) so LLM `SpendLogs` bursts never risk `mlflow-postgres` (which already hosts MLflow + Portal Identity). Expose real HF model IDs (`Qwen/Qwen3.5-0.8B`, `Qwen/Qwen3.8-27B-FP8`) on `/v1/models`. Seal `services` with Ingress NetworkPolicies so `slurm` batch jobs cannot bypass LiteLLM directly into `vllm-fast`/`vllm-smart`. Switch Traefik `/v1` from `vllm-forwardauth` to IP-based Level 1 flood limiting (`sourceCriterion.ipStrategy`, per ADR 0006) pointing to `litellm-service:4000`. Keep `SANDBOX_INFERENCE_TOKEN` (stateless JWT) strictly for Module 10 `/:user/vllm/*` proxy routes, and add a separate **`LITELLM_API_KEY`** (`sk-...`) provisioned idempotently via `portal/litellm.go` with strict `2s` timeout and fail-open semantics.
@@ -80,4 +80,5 @@ Isolating LiteLLM in its own `litellm-postgres` StatefulSet on `ai-worker1` (whi
 None (live cluster note: `Qwen3.8-27B-FP8` and `bge-m3` are not yet cached in `/mnt/storage/models/huggingface/hub` and must be pre-staged before Wave 1/3 live startup).
 
 ## Bolt Log
-- 2026-12-20: Live cluster recon verified (`ai-worker1` 29.8 GiB free RAM, 6 nodes Ready, `Qwen3.5-0.8B` cached, `Qwen3.8-27B-FP8` & `bge-m3` not yet cached). Wave 2 spec drafted (`Status: draft`) for Gate A+B approval.
+- 2026-12-20: Live cluster recon verified (`ai-worker1` 29.8 GiB free RAM, 6 nodes Ready, `Qwen3.5-0.8B` cached, `Qwen3.8-27B-FP8` & `bge-m3` not yet cached). Wave 2 spec approved (Gate A+B), Gate C tests locked (`f5bdc40`).
+- 2026-12-20: Parallel implementation (`2302669`) + Gate D audit fixes (`6d36159`) completed; all Stage 1 checks green (`go test -race`, `test-wp09b-wave2.sh`, `test-wp09b-wave1.sh`, `lint-k8s.sh` 34/34). Gate D accepted locally; live cluster rollout pending pre-staging `Qwen3.8-27B-FP8` and creating out-of-band Secrets.
