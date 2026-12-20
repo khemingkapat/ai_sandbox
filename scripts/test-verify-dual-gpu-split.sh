@@ -204,12 +204,23 @@ def build_resources() -> dict:
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {
-                "name": "vllm-7d8f9c-xyz",
+                "name": "vllm-fast-7d8f9c-xyz",
                 "namespace": "services",
-                "labels": {"app.kubernetes.io/name": "vllm"},
+                "labels": {"app.kubernetes.io/name": "vllm-fast"},
             },
-            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm"}]},
-            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm", "ready": True}]},
+            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm-fast"}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm-fast", "ready": True}]},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "vllm-smart-7d8f9c-abc",
+                "namespace": "services",
+                "labels": {"app.kubernetes.io/name": "vllm-smart"},
+            },
+            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm-smart"}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm-smart", "ready": True}]},
         },
         {
             "apiVersion": "v1",
@@ -256,7 +267,17 @@ def build_resources() -> dict:
         {
             "apiVersion": "apps/v1",
             "kind": "Deployment",
-            "metadata": {"name": "vllm", "namespace": "services"},
+            "metadata": {"name": "vllm-fast", "namespace": "services"},
+            "spec": {
+                "replicas": 1,
+                "template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": vllm_node}}},
+            },
+            "status": {"replicas": 1, "readyReplicas": 1},
+        },
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "vllm-smart", "namespace": "services"},
             "spec": {
                 "replicas": 1,
                 "template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": vllm_node}}},

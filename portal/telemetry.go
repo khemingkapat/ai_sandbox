@@ -408,12 +408,23 @@ func (s *TelemetryScraper) gatherProbes(ctx context.Context) SubsystemProbes {
 		ActiveUserSet: make(map[string]bool),
 	}
 
-	// 1. Probe vLLM (fast & smart)
-	probes.VLLMReachable = s.probeHTTP(ctx, s.vllmURL)
-	probes.VLLMSmartReachable = s.probeHTTP(ctx, s.vllmSmartURL)
-
-	// 2. Probe MLflow
-	probes.MLflowReachable = s.probeHTTP(ctx, s.mlflowURL)
+	// 1 & 2. Probe HTTP endpoints concurrently so hung vLLM pods do not starve
+	// the shared 3s probe context for MLflow, Slurm, and K8s probes.
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		probes.VLLMReachable = s.probeHTTP(ctx, s.vllmURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.VLLMSmartReachable = s.probeHTTP(ctx, s.vllmSmartURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.MLflowReachable = s.probeHTTP(ctx, s.mlflowURL)
+	}()
+	wg.Wait()
 
 	// 3. Probe Storage (non-blocking /proc/mounts + fast stat)
 	probes.StorageOK = s.probeStorage(s.storagePath)

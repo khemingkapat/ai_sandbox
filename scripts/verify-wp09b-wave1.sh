@@ -10,7 +10,7 @@ set -euo pipefail
 export KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"
 
 MIN_FREE_VRAM_MIB="${MIN_FREE_VRAM_MIB:-2048}"
-RECOVERY_TIMEOUT_SEC="${RECOVERY_TIMEOUT_SEC:-300}"
+RECOVERY_TIMEOUT_SEC="${RECOVERY_TIMEOUT_SEC:-660}"
 WAIT_POLL_SEC="${WAIT_POLL_SEC:-5}"
 
 fail() {
@@ -101,7 +101,7 @@ echo "  ✅ L40 free VRAM: ${free_mib} MiB / ${total_mib:-?} MiB (>= ${MIN_FREE_
 # ------------------------------------------------------------------------------
 echo "🧪 [4/5] Running vllm-smart parser smoke tests (tool_calls + reasoning_content)..."
 
-TOOL_PAYLOAD='{"model":"Qwen/Qwen3.8-27B-FP8","messages":[{"role":"user","content":"What is the weather in Tokyo? Use the get_weather tool."}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":"auto","max_tokens":256}'
+TOOL_PAYLOAD='{"model":"Qwen/Qwen3.8-27B-FP8","messages":[{"role":"user","content":"What is the weather in Tokyo? Use the get_weather tool."}],"tools":[{"type":"function","function":{"name":"get_weather","description":"Get current weather for a city","parameters":{"type":"object","properties":{"city":{"type":"string"}},"required":["city"]}}}],"tool_choice":"auto","max_tokens":1024}'
 tool_resp=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- \
   curl -sf -X POST http://vllm-smart-service.services.svc.cluster.local:8001/v1/chat/completions \
   -H "Content-Type: application/json" \
@@ -120,22 +120,22 @@ fn_name = (tool_calls[0].get("function") or {}).get("name")
 print(f"  ✅ qwen3_coder tool_calls OK (function={fn_name}, count={len(tool_calls)}).")
 PY
 
-REASON_PAYLOAD='{"model":"Qwen/Qwen3.8-27B-FP8","messages":[{"role":"user","content":"Solve: if 3x + 5 = 20, what is x? Show brief reasoning."}],"max_tokens":256}'
+REASON_PAYLOAD='{"model":"Qwen/Qwen3.8-27B-FP8","messages":[{"role":"user","content":"Solve: if 3x + 5 = 20, what is x? Show brief reasoning."}],"max_tokens":512}'
 reason_resp=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- \
   curl -sf -X POST http://vllm-smart-service.services.svc.cluster.local:8001/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d "$REASON_PAYLOAD" 2>/dev/null || true)
-[[ -n "$reason_resp" ]] || fail "Empty response from vllm-smart reasoning_content smoke test"
+[[ -n "$reason_resp" ]] || fail "Empty response from vllm-smart reasoning smoke test"
 
 python3 - "$reason_resp" <<'PY'
 import json, sys
 data = json.loads(sys.argv[1])
 msg = data["choices"][0]["message"]
-reasoning = msg.get("reasoning_content")
+reasoning = msg.get("reasoning") or msg.get("reasoning_content")
 if not reasoning:
-    print(f"FAIL: missing reasoning_content in response message: {msg}", file=sys.stderr)
+    print(f"FAIL: missing reasoning / reasoning_content in response message: {msg}", file=sys.stderr)
     sys.exit(1)
-print(f"  ✅ qwen3 reasoning_content OK (len={len(reasoning)} chars).")
+print(f"  ✅ qwen3 reasoning OK (len={len(reasoning)} chars).")
 PY
 
 # ------------------------------------------------------------------------------
@@ -143,29 +143,58 @@ PY
 # ------------------------------------------------------------------------------
 echo "🔁 [5/5] Testing individual sibling kill -9 1 recovery..."
 
-# 5a. Kill vllm-fast PID 1, verify vllm-smart restartCount unchanged and vllm-fast recovers.
-smart_restarts_before=$(kubectl get pod "$SMART_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-smart")].restartCount}' 2>/dev/null || echo "0")
-fast_restarts_before=$(kubectl get pod "$FAST_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-fast")].restartCount}' 2>/dev/null || echo "0")
+get_restarts() {
+  local pod="$1" container="$2" val
+  val=$(kubectl get pod "$pod" -n services -o jsonpath="{.status.containerStatuses[?(@.name==\"${container}\")].restartCount}" 2>/dev/null || true)
+  [[ "$val" =~ ^[0-9]+$ ]] || fail "Could not read restartCount for ${pod} (${container}): '${val}'"
+  echo "$val"
+}
+
+wait_for_restart_and_ready() {
+  local label="$1" container="$2" prev_restarts="$3" timeout_sec="$4"
+  local deadline=$(( $(date +%s) + timeout_sec ))
+  while true; do
+    local pod phase ready cur_restarts
+    pod=$(kubectl get pods -n services -l "app.kubernetes.io/name=${label}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+    if [[ -n "$pod" ]]; then
+      phase=$(kubectl get pod "$pod" -n services -o jsonpath='{.status.phase}' 2>/dev/null || true)
+      ready=$(kubectl get pod "$pod" -n services -o jsonpath="{.status.containerStatuses[?(@.name==\"${container}\")].ready}" 2>/dev/null || true)
+      cur_restarts=$(kubectl get pod "$pod" -n services -o jsonpath="{.status.containerStatuses[?(@.name==\"${container}\")].restartCount}" 2>/dev/null || true)
+      if [[ "$phase" == "Running" && "$ready" == "true" && "$cur_restarts" =~ ^[0-9]+$ ]] && (( cur_restarts > prev_restarts )); then
+        echo "$pod"
+        return 0
+      fi
+    fi
+    if (( $(date +%s) >= deadline )); then
+      fail "Timed out after ${timeout_sec}s waiting for ${label} (${container}) to restart (> ${prev_restarts}) and become Ready"
+    fi
+    sleep "$WAIT_POLL_SEC"
+  done
+}
+
+# 5a. Kill vllm-fast PID 1, verify vllm-fast actually restarted and vllm-smart stayed untouched.
+smart_restarts_before=$(get_restarts "$SMART_POD" "vllm-smart")
+fast_restarts_before=$(get_restarts "$FAST_POD" "vllm-fast")
 
 echo "  ▶️  Sending kill -9 1 to vllm-fast (${FAST_POD})..."
-kubectl exec -n services "$FAST_POD" -c vllm-fast -- kill -9 1 >/dev/null 2>&1 || true
-sleep 5
-FAST_POD=$(wait_for_pod_ready "vllm-fast" "vllm-fast" "$RECOVERY_TIMEOUT_SEC")
-fast_restarts_after=$(kubectl get pod "$FAST_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-fast")].restartCount}' 2>/dev/null || echo "0")
-smart_restarts_after=$(kubectl get pod "$SMART_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-smart")].restartCount}' 2>/dev/null || echo "0")
+kubectl exec -n services "$FAST_POD" -c vllm-fast -- sh -c 'kill -9 1' >/dev/null 2>&1 || true
+FAST_POD=$(wait_for_restart_and_ready "vllm-fast" "vllm-fast" "$fast_restarts_before" "$RECOVERY_TIMEOUT_SEC")
+fast_restarts_after=$(get_restarts "$FAST_POD" "vllm-fast")
+smart_restarts_after=$(get_restarts "$SMART_POD" "vllm-smart")
+(( fast_restarts_after > fast_restarts_before )) || fail "vllm-fast restartCount did not increment (${fast_restarts_before} -> ${fast_restarts_after})"
 [[ "$smart_restarts_after" == "$smart_restarts_before" ]] || fail "vllm-smart restarted unexpectedly (${smart_restarts_before} -> ${smart_restarts_after}) when vllm-fast was killed"
 echo "  ✅ vllm-fast recovered (${fast_restarts_before} -> ${fast_restarts_after} restarts); vllm-smart untouched (${smart_restarts_after} restarts)."
 
-# 5b. Kill vllm-smart PID 1, verify vllm-fast restartCount unchanged and vllm-smart recovers.
-fast_restarts_before=$(kubectl get pod "$FAST_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-fast")].restartCount}' 2>/dev/null || echo "0")
-smart_restarts_before=$(kubectl get pod "$SMART_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-smart")].restartCount}' 2>/dev/null || echo "0")
+# 5b. Kill vllm-smart PID 1, verify vllm-smart actually restarted and vllm-fast stayed untouched.
+fast_restarts_before=$(get_restarts "$FAST_POD" "vllm-fast")
+smart_restarts_before=$(get_restarts "$SMART_POD" "vllm-smart")
 
 echo "  ▶️  Sending kill -9 1 to vllm-smart (${SMART_POD})..."
-kubectl exec -n services "$SMART_POD" -c vllm-smart -- kill -9 1 >/dev/null 2>&1 || true
-sleep 5
-SMART_POD=$(wait_for_pod_ready "vllm-smart" "vllm-smart" "$RECOVERY_TIMEOUT_SEC")
-smart_restarts_after=$(kubectl get pod "$SMART_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-smart")].restartCount}' 2>/dev/null || echo "0")
-fast_restarts_after=$(kubectl get pod "$FAST_POD" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-fast")].restartCount}' 2>/dev/null || echo "0")
+kubectl exec -n services "$SMART_POD" -c vllm-smart -- sh -c 'kill -9 1' >/dev/null 2>&1 || true
+SMART_POD=$(wait_for_restart_and_ready "vllm-smart" "vllm-smart" "$smart_restarts_before" "$RECOVERY_TIMEOUT_SEC")
+smart_restarts_after=$(get_restarts "$SMART_POD" "vllm-smart")
+fast_restarts_after=$(get_restarts "$FAST_POD" "vllm-fast")
+(( smart_restarts_after > smart_restarts_before )) || fail "vllm-smart restartCount did not increment (${smart_restarts_before} -> ${smart_restarts_after})"
 [[ "$fast_restarts_after" == "$fast_restarts_before" ]] || fail "vllm-fast restarted unexpectedly (${fast_restarts_before} -> ${fast_restarts_after}) when vllm-smart was killed"
 echo "  ✅ vllm-smart recovered (${smart_restarts_before} -> ${smart_restarts_after} restarts); vllm-fast untouched (${fast_restarts_after} restarts)."
 

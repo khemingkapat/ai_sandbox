@@ -165,7 +165,7 @@ spec:
         - sh
         - -c
         - >
-          until wget -qO- http://vllm-smart-service.services.svc.cluster.local:8001/health >/dev/null 2>&1; do
+          until wget -T 5 -qO- http://vllm-smart-service.services.svc.cluster.local:8001/health >/dev/null 2>&1; do
             echo "waiting for vllm-smart-service.services.svc.cluster.local:8001/health...";
             sleep 5;
           done
