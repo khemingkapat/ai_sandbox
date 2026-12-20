@@ -205,7 +205,7 @@ spec:
         resources:
           limits:
             nvidia.com/gpu: "1"
-            memory: "4Gi"
+            memory: "8Gi"
             cpu: "2"
           requests:
             nvidia.com/gpu: "1"
