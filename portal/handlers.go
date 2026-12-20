@@ -655,9 +655,10 @@ func handleCreateLiteLLMKey(c echo.Context) error {
 
 	key, err := litellmClient.GetOrCreateKey(ctx, username)
 	if err != nil {
+		fmt.Printf("Warning: LiteLLM key provisioning failed for %s: %v\n", username, err)
 		return c.JSON(http.StatusServiceUnavailable, map[string]string{
 			"api_key": "",
-			"warning": fmt.Sprintf("LiteLLM key provisioning unavailable: %v", err),
+			"warning": "LiteLLM key provisioning is temporarily unavailable",
 		})
 	}
 

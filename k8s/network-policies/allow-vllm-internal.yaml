@@ -40,6 +40,9 @@ spec:
     - podSelector:
         matchLabels:
           app.kubernetes.io/name: litellm
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: vllm-fast
     - namespaceSelector:
         matchLabels:
           kubernetes.io/metadata.name: slurm

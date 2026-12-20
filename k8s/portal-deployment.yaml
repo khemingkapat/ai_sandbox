@@ -52,7 +52,8 @@ spec:
         - name: LITELLM_MASTER_KEY
           valueFrom:
             secretKeyRef:
-              name: litellm-secret
+              # Namespace-local least-privilege Secret in -n slurm (holds ONLY LITELLM_MASTER_KEY)
+              name: litellm-portal-secret
               key: LITELLM_MASTER_KEY
               optional: true
         volumeMounts:

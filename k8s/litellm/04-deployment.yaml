@@ -4,6 +4,10 @@
 #     --from-literal=LITELLM_MASTER_KEY="sk-<strong-random-master>" \
 #     --from-literal=LITELLM_SALT_KEY="sk-<strong-random-salt>" \
 #     --from-literal=DATABASE_URL="postgresql://litellm:<password>@litellm-postgres.services.svc.cluster.local:5432/litellm"
+#   Use URL-safe characters for <password> (avoid raw base64 + / =).
+#   Also create a least-privilege secret in -n slurm for Portal key provisioning:
+#     kubectl -n slurm create secret generic litellm-portal-secret \
+#       --from-literal=LITELLM_MASTER_KEY="sk-<same-master-as-above>"
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -37,6 +41,11 @@ spec:
         - sh
         - -c
         - >
+          set -e;
+          until python3 -c "import socket; s=socket.create_connection(('litellm-postgres.services.svc.cluster.local', 5432), 2); s.close()" 2>/dev/null; do
+            echo "waiting for litellm-postgres:5432...";
+            sleep 2;
+          done;
           SCHEMA=$(python3 -c "import litellm, pathlib; print(pathlib.Path(litellm.__file__).parent / 'proxy' / 'schema.prisma')");
           prisma db push --schema "$SCHEMA" --skip-generate
         env:
@@ -70,6 +79,8 @@ spec:
         env:
         - name: DISABLE_SCHEMA_UPDATE
           value: "true"
+        - name: LITELLM_MODE
+          value: "PRODUCTION"
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
@@ -92,6 +103,14 @@ spec:
           limits:
             cpu: "2"
             memory: 2Gi
+        startupProbe:
+          httpGet:
+            path: /health/liveliness
+            port: 4000
+          initialDelaySeconds: 10
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 24
         readinessProbe:
           httpGet:
             path: /health/liveliness

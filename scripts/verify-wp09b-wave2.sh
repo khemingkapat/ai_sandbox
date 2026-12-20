@@ -5,8 +5,9 @@
 #   1. litellm-postgres StatefulSet & litellm Deployment Ready
 #   2. Unauthenticated GET /v1/models returns 401
 #   3. Random Bearer fake-$i flood hits Traefik IP rate limit (429)
-#   4. Admin routes (/ui, /key/generate) are unreachable externally
-#   5. NetworkPolicy isolation: workload namespace -> litellm-postgres:5432 blocked
+#   4. Admin routes (/ui, /key/generate) are not routed to LiteLLM
+#   5. NetworkPolicy isolation: workload -> litellm-postgres:5432 blocked
+#      (explicitly distinguishes TCP block from DNS/image-pull/API errors)
 # ==============================================================================
 set -euo pipefail
 
@@ -19,6 +20,12 @@ FAIL=0
 
 ok() { echo "  PASS: $1"; PASS=$((PASS + 1)); }
 bad() { echo "  FAIL: $1" >&2; FAIL=$((FAIL + 1)); }
+
+http_code() {
+    local code
+    code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "$@") || code="000"
+    echo "${code}"
+}
 
 cleanup() {
     kubectl -n "${WORKLOAD_NS}" delete pod "${PROBE_POD}" --ignore-not-found --wait=false >/dev/null 2>&1 || true
@@ -43,21 +50,21 @@ fi
 
 # 2. Unauthenticated /v1/models -> 401
 echo "[2/5] Checking unauthenticated GET /v1/models -> 401..."
-code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "${GATEWAY_URL}/v1/models" || echo "000")
+code=$(http_code "${GATEWAY_URL}/v1/models")
 if [ "${code}" = "401" ]; then
     ok "unauthenticated /v1/models returned 401"
 else
     bad "unauthenticated /v1/models returned ${code} (expected 401)"
 fi
 
-# 3. Admin routes (/ui, /key/generate) unreachable externally
-echo "[3/5] Checking /ui and /key/generate are not routed to LiteLLM..."
+# 3. Admin routes (/ui, /key/generate) must not reach LiteLLM (expect 404 from Portal)
+echo "[3/5] Checking /ui and /key/generate return 404 (not routed to LiteLLM)..."
 for route in "/ui" "/key/generate"; do
-    body_code=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 "${GATEWAY_URL}${route}" || echo "000")
-    if [ "${body_code}" = "404" ] || [ "${body_code}" = "401" ] || [ "${body_code}" = "403" ] || [ "${body_code}" = "302" ]; then
-        ok "${route} returned ${body_code} (not exposing LiteLLM admin endpoint)"
+    body_code=$(http_code "${GATEWAY_URL}${route}")
+    if [ "${body_code}" = "404" ]; then
+        ok "${route} returned 404 (not exposed via Traefik)"
     else
-        bad "${route} returned unexpected HTTP ${body_code}"
+        bad "${route} returned HTTP ${body_code} (expected 404; LiteLLM admin route may be exposed)"
     fi
 done
 
@@ -65,9 +72,7 @@ done
 echo "[4/5] Flooding /v1/models with random Bearer tokens to verify IP rate limit (429)..."
 saw_429=0
 for i in $(seq 1 40); do
-    c=$(curl -sk -o /dev/null -w '%{http_code}' --max-time 5 \
-        -H "Authorization: Bearer fake-${i}" \
-        "${GATEWAY_URL}/v1/models" || echo "000")
+    c=$(http_code -H "Authorization: Bearer fake-${i}" "${GATEWAY_URL}/v1/models")
     if [ "${c}" = "429" ]; then
         saw_429=1
         break
@@ -79,16 +84,20 @@ else
     bad "random Bearer flood did NOT trigger 429 within 40 requests"
 fi
 
-# 5. NetworkPolicy isolation: workload -> litellm-postgres:5432 blocked
+# 5. NetworkPolicy isolation: workload -> litellm-postgres:5432 blocked by TCP timeout
 echo "[5/5] Checking NetworkPolicy isolation (workload -> litellm-postgres:5432 blocked)..."
-if kubectl -n "${WORKLOAD_NS}" run "${PROBE_POD}" \
+probe_out=$(kubectl -n "${WORKLOAD_NS}" run "${PROBE_POD}" \
     --image=busybox:1.36 \
     --restart=Never \
     --rm -i --quiet \
-    --command -- nc -zw3 "litellm-postgres.${SERVICES_NS}.svc.cluster.local" 5432 >/dev/null 2>&1; then
+    --command -- sh -c 'nc -zw3 litellm-postgres.'${SERVICES_NS}'.svc.cluster.local 5432 && echo CONNECTED || echo BLOCKED_TCP' 2>&1) || true
+
+if echo "${probe_out}" | grep -q "CONNECTED"; then
     bad "workload pod connected to litellm-postgres:5432 (NetworkPolicy leak!)"
+elif echo "${probe_out}" | grep -q "BLOCKED_TCP"; then
+    ok "workload -> litellm-postgres:5432 blocked (verified TCP timeout inside pod)"
 else
-    ok "workload -> litellm-postgres:5432 blocked by NetworkPolicy"
+    bad "NetworkPolicy probe did not execute cleanly: ${probe_out}"
 fi
 
 echo "=== Summary: ${PASS} passed, ${FAIL} failed ==="

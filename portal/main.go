@@ -98,6 +98,11 @@ func main() {
 		fmt.Printf("Warning: failed to initialize IdentityManager after retries: %v\n", err)
 	} else {
 		identityManager = im
+		if im.db != nil {
+			if dbErr := litellmClient.SetDB(im.db); dbErr != nil {
+				fmt.Printf("Warning: failed to initialize portal_litellm_keys table: %v\n", dbErr)
+			}
+		}
 		// Initial compile to ensure extrausers exists
 		_ = identityManager.CompileExtrausers()
 		// Start background reconciler ticker (every 60s)
