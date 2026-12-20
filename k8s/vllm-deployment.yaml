@@ -42,6 +42,8 @@ spec:
         - "0.80"
         - "--max-model-len"
         - "32768"
+        - "--max-num-seqs"
+        - "64"
         - "--kv-cache-dtype"
         - "fp8"
         - "--enable-auto-tool-choice"
