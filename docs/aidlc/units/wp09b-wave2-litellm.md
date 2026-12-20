@@ -1,6 +1,6 @@
 # Unit Spec: WP09-B Wave 2 — Central LiteLLM Gateway, Dedicated Postgres & NetworkPolicies
 
-Status: approved
+Status: tests-locked
 
 ## Decision
 Deploy a central **LiteLLM Proxy** (`services` namespace, `ai-worker1`, `:4000`) backed by a **dedicated `litellm-postgres` StatefulSet** (`ai-worker1`, `29.8 GiB` free RAM verified live on 2026-12-20) so LLM `SpendLogs` bursts never risk `mlflow-postgres` (which already hosts MLflow + Portal Identity). Expose real HF model IDs (`Qwen/Qwen3.5-0.8B`, `Qwen/Qwen3.8-27B-FP8`) on `/v1/models`. Seal `services` with Ingress NetworkPolicies so `slurm` batch jobs cannot bypass LiteLLM directly into `vllm-fast`/`vllm-smart`. Switch Traefik `/v1` from `vllm-forwardauth` to IP-based Level 1 flood limiting (`sourceCriterion.ipStrategy`, per ADR 0006) pointing to `litellm-service:4000`. Keep `SANDBOX_INFERENCE_TOKEN` (stateless JWT) strictly for Module 10 `/:user/vllm/*` proxy routes, and add a separate **`LITELLM_API_KEY`** (`sk-...`) provisioned idempotently via `portal/litellm.go` with strict `2s` timeout and fail-open semantics.
