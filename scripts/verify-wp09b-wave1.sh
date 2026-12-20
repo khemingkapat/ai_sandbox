@@ -139,9 +139,11 @@ print(f"  ✅ qwen3 reasoning OK (len={len(reasoning)} chars).")
 PY
 
 # ------------------------------------------------------------------------------
-# 5. Individual Sibling kill -9 1 Recovery
+# 5. Individual Sibling Pod Restart Recovery
+#    (Uses kubectl delete pod instead of in-container kill -9 1, since Linux
+#     protects PID 1 inside a container from SIGKILL in its own PID namespace.)
 # ------------------------------------------------------------------------------
-echo "🔁 [5/5] Testing individual sibling kill -9 1 recovery..."
+echo "🔁 [5/5] Testing individual sibling pod restart recovery..."
 
 get_restarts() {
   local pod="$1" container="$2" val
@@ -150,53 +152,48 @@ get_restarts() {
   echo "$val"
 }
 
-wait_for_restart_and_ready() {
-  local label="$1" container="$2" prev_restarts="$3" timeout_sec="$4"
+wait_for_new_pod_ready() {
+  local label="$1" container="$2" old_pod="$3" timeout_sec="$4"
   local deadline=$(( $(date +%s) + timeout_sec ))
   while true; do
-    local pod phase ready cur_restarts
+    local pod phase ready
     pod=$(kubectl get pods -n services -l "app.kubernetes.io/name=${label}" -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-    if [[ -n "$pod" ]]; then
+    if [[ -n "$pod" && "$pod" != "$old_pod" ]]; then
       phase=$(kubectl get pod "$pod" -n services -o jsonpath='{.status.phase}' 2>/dev/null || true)
       ready=$(kubectl get pod "$pod" -n services -o jsonpath="{.status.containerStatuses[?(@.name==\"${container}\")].ready}" 2>/dev/null || true)
-      cur_restarts=$(kubectl get pod "$pod" -n services -o jsonpath="{.status.containerStatuses[?(@.name==\"${container}\")].restartCount}" 2>/dev/null || true)
-      if [[ "$phase" == "Running" && "$ready" == "true" && "$cur_restarts" =~ ^[0-9]+$ ]] && (( cur_restarts > prev_restarts )); then
+      if [[ "$phase" == "Running" && "$ready" == "true" ]]; then
         echo "$pod"
         return 0
       fi
     fi
     if (( $(date +%s) >= deadline )); then
-      fail "Timed out after ${timeout_sec}s waiting for ${label} (${container}) to restart (> ${prev_restarts}) and become Ready"
+      fail "Timed out after ${timeout_sec}s waiting for replacement ${label} (${container}) pod (old=${old_pod}) to become Ready"
     fi
     sleep "$WAIT_POLL_SEC"
   done
 }
 
-# 5a. Kill vllm-fast PID 1, verify vllm-fast actually restarted and vllm-smart stayed untouched.
+# 5a. Delete vllm-fast pod, verify replacement becomes Ready and vllm-smart stayed untouched.
 smart_restarts_before=$(get_restarts "$SMART_POD" "vllm-smart")
-fast_restarts_before=$(get_restarts "$FAST_POD" "vllm-fast")
+old_fast_pod="$FAST_POD"
 
-echo "  ▶️  Sending kill -9 1 to vllm-fast (${FAST_POD})..."
-kubectl exec -n services "$FAST_POD" -c vllm-fast -- sh -c 'kill -9 1' >/dev/null 2>&1 || true
-FAST_POD=$(wait_for_restart_and_ready "vllm-fast" "vllm-fast" "$fast_restarts_before" "$RECOVERY_TIMEOUT_SEC")
-fast_restarts_after=$(get_restarts "$FAST_POD" "vllm-fast")
+echo "  ▶️  Deleting vllm-fast pod (${old_fast_pod})..."
+kubectl delete pod "$old_fast_pod" -n services --wait=false >/dev/null
+FAST_POD=$(wait_for_new_pod_ready "vllm-fast" "vllm-fast" "$old_fast_pod" "$RECOVERY_TIMEOUT_SEC")
 smart_restarts_after=$(get_restarts "$SMART_POD" "vllm-smart")
-(( fast_restarts_after > fast_restarts_before )) || fail "vllm-fast restartCount did not increment (${fast_restarts_before} -> ${fast_restarts_after})"
-[[ "$smart_restarts_after" == "$smart_restarts_before" ]] || fail "vllm-smart restarted unexpectedly (${smart_restarts_before} -> ${smart_restarts_after}) when vllm-fast was killed"
-echo "  ✅ vllm-fast recovered (${fast_restarts_before} -> ${fast_restarts_after} restarts); vllm-smart untouched (${smart_restarts_after} restarts)."
+[[ "$smart_restarts_after" == "$smart_restarts_before" ]] || fail "vllm-smart restarted unexpectedly (${smart_restarts_before} -> ${smart_restarts_after}) when vllm-fast was deleted"
+echo "  ✅ vllm-fast replaced (${old_fast_pod} -> ${FAST_POD}); vllm-smart untouched (${smart_restarts_after} restarts)."
 
-# 5b. Kill vllm-smart PID 1, verify vllm-smart actually restarted and vllm-fast stayed untouched.
+# 5b. Delete vllm-smart pod, verify replacement becomes Ready and vllm-fast stayed untouched.
 fast_restarts_before=$(get_restarts "$FAST_POD" "vllm-fast")
-smart_restarts_before=$(get_restarts "$SMART_POD" "vllm-smart")
+old_smart_pod="$SMART_POD"
 
-echo "  ▶️  Sending kill -9 1 to vllm-smart (${SMART_POD})..."
-kubectl exec -n services "$SMART_POD" -c vllm-smart -- sh -c 'kill -9 1' >/dev/null 2>&1 || true
-SMART_POD=$(wait_for_restart_and_ready "vllm-smart" "vllm-smart" "$smart_restarts_before" "$RECOVERY_TIMEOUT_SEC")
-smart_restarts_after=$(get_restarts "$SMART_POD" "vllm-smart")
+echo "  ▶️  Deleting vllm-smart pod (${old_smart_pod})..."
+kubectl delete pod "$old_smart_pod" -n services --wait=false >/dev/null
+SMART_POD=$(wait_for_new_pod_ready "vllm-smart" "vllm-smart" "$old_smart_pod" "$RECOVERY_TIMEOUT_SEC")
 fast_restarts_after=$(get_restarts "$FAST_POD" "vllm-fast")
-(( smart_restarts_after > smart_restarts_before )) || fail "vllm-smart restartCount did not increment (${smart_restarts_before} -> ${smart_restarts_after})"
-[[ "$fast_restarts_after" == "$fast_restarts_before" ]] || fail "vllm-fast restarted unexpectedly (${fast_restarts_before} -> ${fast_restarts_after}) when vllm-smart was killed"
-echo "  ✅ vllm-smart recovered (${smart_restarts_before} -> ${smart_restarts_after} restarts); vllm-fast untouched (${fast_restarts_after} restarts)."
+[[ "$fast_restarts_after" == "$fast_restarts_before" ]] || fail "vllm-fast restarted unexpectedly (${fast_restarts_before} -> ${fast_restarts_after}) when vllm-smart was deleted"
+echo "  ✅ vllm-smart replaced (${old_smart_pod} -> ${SMART_POD}); vllm-fast untouched (${fast_restarts_after} restarts)."
 
 echo "=============================================================================="
 echo "✅ [SUCCESS] WP09-B Wave 1 Live Stage 2 Verification Passed!"

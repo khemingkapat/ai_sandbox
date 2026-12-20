@@ -19,6 +19,11 @@ data:
           model: "openai/Qwen/Qwen3.8-27B-FP8"
           api_base: "http://vllm-smart-service.services.svc.cluster.local:8001/v1"
           api_key: "EMPTY"
+      - model_name: "BAAI/bge-m3"
+        litellm_params:
+          model: "openai/BAAI/bge-m3"
+          api_base: "http://bge-m3-service.services.svc.cluster.local:8080/v1"
+          api_key: "EMPTY"
 
     litellm_settings:
       drop_params: true
