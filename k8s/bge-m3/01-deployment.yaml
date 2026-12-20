@@ -33,7 +33,7 @@ spec:
         - "--port"
         - "8080"
         - "--max-batch-tokens"
-        - "8192"
+        - "2048"
         - "--max-client-batch-size"
         - "32"
         env:
@@ -56,7 +56,7 @@ spec:
             memory: 2Gi
           limits:
             cpu: "4"
-            memory: 6Gi
+            memory: 10Gi
         startupProbe:
           httpGet:
             path: /health
