@@ -1,11 +1,11 @@
 apiVersion: apps/v1
 kind: Deployment
 metadata:
-  name: vllm
+  name: vllm-smart
   namespace: services
   labels:
-    app: vllm
-    app.kubernetes.io/name: vllm
+    app: vllm-smart
+    app.kubernetes.io/name: vllm-smart
     app.kubernetes.io/part-of: central-services
 spec:
   replicas: 1
@@ -13,16 +13,16 @@ spec:
     type: Recreate
   selector:
     matchLabels:
-      app.kubernetes.io/name: vllm
+      app.kubernetes.io/name: vllm-smart
   template:
     metadata:
       labels:
-        app: vllm
-        app.kubernetes.io/name: vllm
+        app: vllm-smart
+        app.kubernetes.io/name: vllm-smart
         app.kubernetes.io/part-of: central-services
     spec:
       runtimeClassName: nvidia
-      terminationGracePeriodSeconds: 10
+      terminationGracePeriodSeconds: 30
       nodeSelector:
         kubernetes.io/hostname: ai-sandbox-gpu-vm
       tolerations:
@@ -31,17 +31,157 @@ spec:
         value: "slurm-bridge-scheduler"
         effect: "NoExecute"
       containers:
-      - name: vllm
-        image: vllm/vllm-openai:v0.31.0
+      - name: vllm-smart
+        image: vllm/vllm-openai:v0.35.0
+        imagePullPolicy: IfNotPresent
+        args:
+        - "--model"
+        - "Qwen/Qwen3.8-27B-FP8"
+        - "--gpu-memory-utilization"
+        # 0.80 + 0.10 (vllm-fast) = 0.90 total on dedicated L40 (~4.5 GiB CUDA headroom)
+        - "0.80"
+        - "--max-model-len"
+        - "32768"
+        - "--kv-cache-dtype"
+        - "fp8"
+        - "--enable-auto-tool-choice"
+        - "--tool-call-parser"
+        - "qwen3_coder"
+        - "--reasoning-parser"
+        - "qwen3"
+        - "--enable-chunked-prefill"
+        - "--enable-prefix-caching"
+        - "--port"
+        - "8001"
+        env:
+        - name: HUGGINGFACE_HUB_CACHE
+          value: /root/.cache/huggingface/hub
+        - name: HF_HOME
+          value: /root/.cache/huggingface
+        - name: HF_HUB_OFFLINE
+          value: "1"
+        ports:
+        - containerPort: 8001
+          name: http
+        resources:
+          limits:
+            nvidia.com/gpu: "1"
+            memory: "20Gi"
+            cpu: "6"
+          requests:
+            nvidia.com/gpu: "1"
+            memory: "12Gi"
+            cpu: "4"
+        startupProbe:
+          httpGet:
+            path: /health
+            port: 8001
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          failureThreshold: 60
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8001
+          periodSeconds: 10
+          failureThreshold: 3
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8001
+          periodSeconds: 15
+          failureThreshold: 3
+        volumeMounts:
+        - name: model-cache
+          mountPath: /root/.cache/huggingface
+          readOnly: true
+        - name: dshm
+          mountPath: /dev/shm
+      volumes:
+      - name: model-cache
+        hostPath:
+          path: /mnt/storage/models/huggingface
+          type: DirectoryOrCreate
+      - name: dshm
+        emptyDir:
+          medium: Memory
+          sizeLimit: 2Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: vllm-smart-service
+  namespace: services
+  labels:
+    app: vllm-smart
+    app.kubernetes.io/name: vllm-smart
+    app.kubernetes.io/part-of: central-services
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vllm-smart
+  ports:
+  - name: http
+    port: 8001
+    targetPort: 8001
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vllm-fast
+  namespace: services
+  labels:
+    app: vllm-fast
+    app.kubernetes.io/name: vllm-fast
+    app.kubernetes.io/part-of: central-services
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-fast
+  template:
+    metadata:
+      labels:
+        app: vllm-fast
+        app.kubernetes.io/name: vllm-fast
+        app.kubernetes.io/part-of: central-services
+    spec:
+      runtimeClassName: nvidia
+      terminationGracePeriodSeconds: 30
+      nodeSelector:
+        kubernetes.io/hostname: ai-sandbox-gpu-vm
+      tolerations:
+      - key: "slinky.slurm.net/managed-node"
+        operator: "Equal"
+        value: "slurm-bridge-scheduler"
+        effect: "NoExecute"
+      initContainers:
+      - name: wait-for-vllm-smart
+        image: busybox:1.36
+        imagePullPolicy: IfNotPresent
+        command:
+        - sh
+        - -c
+        - >
+          until wget -qO- http://vllm-smart-service.services.svc.cluster.local:8001/health >/dev/null 2>&1; do
+            echo "waiting for vllm-smart-service.services.svc.cluster.local:8001/health...";
+            sleep 5;
+          done
+      containers:
+      - name: vllm-fast
+        image: vllm/vllm-openai:v0.35.0
         imagePullPolicy: IfNotPresent
         args:
         - "--model"
         - "Qwen/Qwen3.5-0.8B"
         - "--gpu-memory-utilization"
-        # 0.90 utilization on dedicated L40 (10% dynamic headroom reserved for CUDA activations & FlashInfer)
-        - "0.90"
+        # 0.10 + 0.80 (vllm-smart) = 0.90 total on dedicated L40 (~4.5 GiB CUDA headroom)
+        - "0.10"
         - "--max-model-len"
         - "16384"
+        - "--enforce-eager"
         - "--max-num-seqs"
         - "64"
         - "--max-num-batched-tokens"
@@ -63,18 +203,18 @@ spec:
         resources:
           limits:
             nvidia.com/gpu: "1"
-            memory: "32Gi"
-            cpu: "8"
+            memory: "4Gi"
+            cpu: "2"
           requests:
             nvidia.com/gpu: "1"
-            memory: "16Gi"
-            cpu: "4"
+            memory: "2Gi"
+            cpu: "1"
         startupProbe:
           httpGet:
             path: /health
             port: 8000
-          initialDelaySeconds: 30
-          periodSeconds: 10
+          initialDelaySeconds: 15
+          periodSeconds: 5
           failureThreshold: 60
         readinessProbe:
           httpGet:
@@ -102,7 +242,7 @@ spec:
       - name: dshm
         emptyDir:
           medium: Memory
-          sizeLimit: 4Gi
+          sizeLimit: 1Gi
 ---
 apiVersion: v1
 kind: Service
@@ -110,13 +250,13 @@ metadata:
   name: vllm-service
   namespace: services
   labels:
-    app: vllm
-    app.kubernetes.io/name: vllm
+    app: vllm-fast
+    app.kubernetes.io/name: vllm-fast
     app.kubernetes.io/part-of: central-services
 spec:
   type: ClusterIP
   selector:
-    app.kubernetes.io/name: vllm
+    app.kubernetes.io/name: vllm-fast
   ports:
   - name: http
     port: 8000

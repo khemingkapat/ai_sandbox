@@ -212,6 +212,31 @@
       "estimate_source": "measured",
       "license": "Apache-2.0",
       "description": "Ultra-lightweight multimodal instruction model with 3:1 Hybrid Gated DeltaNet linear attention. Measured on NVIDIA L40 (1.72 GiB weights, 25.08 GiB KV cache with 108x concurrency at 16K context)."
+    },
+    {
+      "id": "Qwen/Qwen3.8-27B-FP8",
+      "name": "Qwen 3.8 27B FP8",
+      "family": "qwen3.8",
+      "architecture": "Qwen3_5ForConditionalGeneration",
+      "modality": [
+        "text",
+        "image"
+      ],
+      "parameters_total": "27B",
+      "parameters_active": "27B",
+      "precision": "FP8",
+      "format": "safetensors",
+      "disk_size_gb": 28.77,
+      "est_vram_weights_gb": 28.77,
+      "est_vram_peak_gb": 36.0,
+      "max_context_window": 262144,
+      "attention_stack": "3:1 Hybrid Gated DeltaNet + Gated Full Attention (FP8 KV cache)",
+      "recommended_partition": "interactive",
+      "slurm_gres": "gpu:1",
+      "central_serving": true,
+      "estimate_source": "web",
+      "license": "Apache-2.0",
+      "description": "Official FP8 central reasoning & tool-calling model for AI Sandbox L40 smart tier (vllm-smart:8001, util=0.80, max-model-len=32768, qwen3_coder tool parser, qwen3 reasoning parser). Metadata verified 2026-12-20; VRAM/KV pending L40 measurement."
     }
   ]
 }

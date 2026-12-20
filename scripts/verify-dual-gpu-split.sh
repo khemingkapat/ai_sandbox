@@ -87,15 +87,25 @@ if ! echo "$batch_gpu_state" | grep -qE '(^|[[:space:]])up([[:space:]]|$)' || ! 
 fi
 echo "  ✅ Slurm partition batch-gpu is up ($batch_gpu_state)."
 
-vllm_pod=$(kubectl get pods -n services -l app.kubernetes.io/name=vllm -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
-[ -n "$vllm_pod" ] || fail "No vllm pod found in namespace services."
-vllm_phase=$(kubectl get pod "$vllm_pod" -n services -o jsonpath='{.status.phase}' 2>/dev/null || true)
-vllm_ready=$(kubectl get pod "$vllm_pod" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm")].ready}' 2>/dev/null || true)
-vllm_node=$(kubectl get pod "$vllm_pod" -n services -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)
-[ "$vllm_phase" = "Running" ] || fail "vllm pod $vllm_pod phase='$vllm_phase' (expected 'Running')"
-[ "$vllm_ready" = "true" ] || fail "vllm pod $vllm_pod container vllm ready='$vllm_ready' (expected 'true')"
-[ "$vllm_node" = "ai-sandbox-gpu-vm" ] || fail "vllm pod $vllm_pod scheduled on '$vllm_node' (expected 'ai-sandbox-gpu-vm')"
-echo "  ✅ vllm pod $vllm_pod is Running & ready=true on ai-sandbox-gpu-vm."
+vllm_fast_pod=$(kubectl get pods -n services -l app.kubernetes.io/name=vllm-fast -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+[ -n "$vllm_fast_pod" ] || fail "No vllm-fast pod found in namespace services."
+vllm_fast_phase=$(kubectl get pod "$vllm_fast_pod" -n services -o jsonpath='{.status.phase}' 2>/dev/null || true)
+vllm_fast_ready=$(kubectl get pod "$vllm_fast_pod" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-fast")].ready}' 2>/dev/null || true)
+vllm_fast_node=$(kubectl get pod "$vllm_fast_pod" -n services -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)
+[ "$vllm_fast_phase" = "Running" ] || fail "vllm-fast pod $vllm_fast_pod phase='$vllm_fast_phase' (expected 'Running')"
+[ "$vllm_fast_ready" = "true" ] || fail "vllm-fast pod $vllm_fast_pod container vllm-fast ready='$vllm_fast_ready' (expected 'true')"
+[ "$vllm_fast_node" = "ai-sandbox-gpu-vm" ] || fail "vllm-fast pod $vllm_fast_pod scheduled on '$vllm_fast_node' (expected 'ai-sandbox-gpu-vm')"
+echo "  ✅ vllm-fast pod $vllm_fast_pod is Running & ready=true on ai-sandbox-gpu-vm."
+
+vllm_smart_pod=$(kubectl get pods -n services -l app.kubernetes.io/name=vllm-smart -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
+[ -n "$vllm_smart_pod" ] || fail "No vllm-smart pod found in namespace services."
+vllm_smart_phase=$(kubectl get pod "$vllm_smart_pod" -n services -o jsonpath='{.status.phase}' 2>/dev/null || true)
+vllm_smart_ready=$(kubectl get pod "$vllm_smart_pod" -n services -o jsonpath='{.status.containerStatuses[?(@.name=="vllm-smart")].ready}' 2>/dev/null || true)
+vllm_smart_node=$(kubectl get pod "$vllm_smart_pod" -n services -o jsonpath='{.spec.nodeName}' 2>/dev/null || true)
+[ "$vllm_smart_phase" = "Running" ] || fail "vllm-smart pod $vllm_smart_pod phase='$vllm_smart_phase' (expected 'Running')"
+[ "$vllm_smart_ready" = "true" ] || fail "vllm-smart pod $vllm_smart_pod container vllm-smart ready='$vllm_smart_ready' (expected 'true')"
+[ "$vllm_smart_node" = "ai-sandbox-gpu-vm" ] || fail "vllm-smart pod $vllm_smart_pod scheduled on '$vllm_smart_node' (expected 'ai-sandbox-gpu-vm')"
+echo "  ✅ vllm-smart pod $vllm_smart_pod is Running & ready=true on ai-sandbox-gpu-vm."
 
 portal_ready=$(kubectl get deploy hpc-portal -n slurm -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)
 if [ -z "$portal_ready" ] || [ "$portal_ready" -lt 1 ]; then
@@ -155,14 +165,19 @@ echo "  ✅ No external-node=true on ai-sandbox-gpu02; batch-gpu reports only: $
 # ------------------------------------------------------------------------------
 echo "⚡ [2/3] Proof 2: Simultaneous dual-load provenance (L40 vLLM + RTX 3060 Ti batch-gpu)..."
 
-models_json=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -sf http://vllm-service.services.svc.cluster.local:8000/v1/models 2>/dev/null || true)
-served_model=$(echo "$models_json" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
-[ -n "$served_model" ] || fail "Failed to discover served model from vllm /v1/models (response: ${models_json:-empty})"
-echo "  ✅ Discovered vLLM served model: $served_model"
+models_fast_json=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -sf http://vllm-service.services.svc.cluster.local:8000/v1/models 2>/dev/null || true)
+served_fast_model=$(echo "$models_fast_json" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
+[ -n "$served_fast_model" ] || fail "Failed to discover served model from vllm-fast /v1/models (response: ${models_fast_json:-empty})"
+echo "  ✅ Discovered vllm-fast served model (:8000): $served_fast_model"
 
-l40_raw=$(kubectl exec -n services "$vllm_pod" -c vllm -- nvidia-smi --query-gpu=uuid,name --format=csv,noheader 2>/dev/null || true)
+models_smart_json=$(kubectl exec -n slurm deploy/hpc-portal -c portal -- curl -sf http://vllm-smart-service.services.svc.cluster.local:8001/v1/models 2>/dev/null || true)
+served_smart_model=$(echo "$models_smart_json" | grep -oE '"id"[[:space:]]*:[[:space:]]*"[^"]+"' | head -n1 | sed -E 's/.*"([^"]+)"$/\1/' || true)
+[ -n "$served_smart_model" ] || fail "Failed to discover served model from vllm-smart /v1/models (response: ${models_smart_json:-empty})"
+echo "  ✅ Discovered vllm-smart served model (:8001): $served_smart_model"
+
+l40_raw=$(kubectl exec -n services "$vllm_fast_pod" -c vllm-fast -- nvidia-smi --query-gpu=uuid,name --format=csv,noheader 2>/dev/null || true)
 if [ -z "$l40_raw" ]; then
-  l40_raw=$(kubectl exec -n services "$vllm_pod" -c vllm -- python3 -c "
+  l40_raw=$(kubectl exec -n services "$vllm_fast_pod" -c vllm-fast -- python3 -c "
 try:
     import pynvml
     pynvml.nvmlInit()
@@ -179,7 +194,7 @@ except Exception:
     print(f'GPU-{u}, {props.name}')
 " 2>/dev/null || true)
 fi
-[ -n "$l40_raw" ] || fail "Failed to query L40 GPU UUID/model inside $vllm_pod"
+[ -n "$l40_raw" ] || fail "Failed to query L40 GPU UUID/model inside $vllm_fast_pod"
 
 l40_uuid=$(normalize_uuid "$l40_raw")
 l40_model=$(echo "$l40_raw" | cut -d',' -f2- | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
@@ -226,7 +241,7 @@ echo "  ▶️  Submitted Slurm Job #2 (ID=$JOB2_ID) while Job #1 holds RTX 3060
 
 burst_dir=$(mktemp -d)
 burst_pids=()
-payload="{\"model\":\"${served_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}],\"max_tokens\":8}"
+payload="{\"model\":\"${served_fast_model}\",\"messages\":[{\"role\":\"user\",\"content\":\"Say ok\"}],\"max_tokens\":8}"
 
 for i in $(seq 1 "$DUAL_GPU_BURST_COUNT"); do
   (
@@ -267,14 +282,16 @@ echo "  ✅ Confirmed temporal overlap: Job #1 ($JOB1_ID) still RUNNING after vL
 # ------------------------------------------------------------------------------
 echo "🛡️  [3/3] Proof 3: Bi-directional negative placement guards..."
 
-vllm_selector=$(kubectl get deploy vllm -n services -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}' 2>/dev/null || true)
-[ "$vllm_selector" = "ai-sandbox-gpu-vm" ] || fail "deploy/vllm nodeSelector kubernetes.io/hostname='$vllm_selector' (expected 'ai-sandbox-gpu-vm')"
+for dep_name in vllm-fast vllm-smart; do
+  vllm_selector=$(kubectl get deploy "$dep_name" -n services -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}' 2>/dev/null || true)
+  [ "$vllm_selector" = "ai-sandbox-gpu-vm" ] || fail "deploy/$dep_name nodeSelector kubernetes.io/hostname='$vllm_selector' (expected 'ai-sandbox-gpu-vm')"
 
-vllm_pod_nodes=$(kubectl get pods -n services -l app.kubernetes.io/name=vllm -o jsonpath='{.items[*].spec.nodeName}' 2>/dev/null || true)
-if echo "$vllm_pod_nodes" | grep -qw "ai-sandbox-gpu02"; then
-  fail "Found vllm pod placed on compute node ai-sandbox-gpu02 ($vllm_pod_nodes)"
-fi
-echo "  ✅ Inference -> Compute guard: deploy/vllm pinned to ai-sandbox-gpu-vm; 0 vllm pods on ai-sandbox-gpu02."
+  vllm_pod_nodes=$(kubectl get pods -n services -l "app.kubernetes.io/name=${dep_name}" -o jsonpath='{.items[*].spec.nodeName}' 2>/dev/null || true)
+  if echo "$vllm_pod_nodes" | grep -qw "ai-sandbox-gpu02"; then
+    fail "Found $dep_name pod placed on compute node ai-sandbox-gpu02 ($vllm_pod_nodes)"
+  fi
+  echo "  ✅ Inference -> Compute guard: deploy/$dep_name pinned to ai-sandbox-gpu-vm; 0 $dep_name pods on ai-sandbox-gpu02."
+done
 
 # Wait briefly for Slurm's scheduler pass to classify a freshly submitted
 # PENDING job from transient reason='None' to 'Resources'.
