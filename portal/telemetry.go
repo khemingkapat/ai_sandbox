@@ -71,6 +71,7 @@ type SubsystemProbes struct {
 	VLLMReachable      bool
 	VLLMSmartReachable bool
 	MLflowReachable    bool
+	LiteLLMReachable   bool
 	SlurmReachable     bool
 	StorageOK          bool
 	BatchGPURunning    bool
@@ -87,6 +88,7 @@ type TelemetryScraper struct {
 	vllmURL       string
 	vllmSmartURL  string
 	mlflowURL     string
+	litellmURL    string
 	storagePath   string
 	mu            sync.RWMutex
 	lastRun       time.Time
@@ -105,12 +107,18 @@ func NewTelemetryScraper(ttl time.Duration, authToken string) *TelemetryScraper 
 	if vllmSmartURL == "" {
 		vllmSmartURL = defaultVLLMSmartHealthURL
 	}
+	const defaultLiteLLMHealthURL = "http://litellm-service.services.svc.cluster.local:4000/health/liveliness"
+	litellmURL := getEnv("LITELLM_HEALTH_URL", defaultLiteLLMHealthURL)
+	if litellmURL == "" {
+		litellmURL = defaultLiteLLMHealthURL
+	}
 	return &TelemetryScraper{
 		ttl:          ttl,
 		authToken:    authToken,
 		vllmURL:      getEnv("VLLM_HEALTH_URL", "http://vllm-service.services.svc.cluster.local:8000/health"),
 		vllmSmartURL: vllmSmartURL,
 		mlflowURL:    getEnv("MLFLOW_HEALTH_URL", "http://mlflow.services.svc.cluster.local:5000/health"),
+		litellmURL:   litellmURL,
 		storagePath:  getEnv("STORAGE_PROBE_PATH", "/mnt/storage"),
 		httpClient: &http.Client{
 			Timeout: 1500 * time.Millisecond,
@@ -363,6 +371,13 @@ func (s *TelemetryScraper) computeTelemetry(probes SubsystemProbes) *TelemetryRe
 		services["mlflow"] = serviceStatusError
 	}
 
+	// LiteLLM
+	if probes.LiteLLMReachable {
+		services["litellm"] = serviceStatusHealthy
+	} else {
+		services["litellm"] = serviceStatusError
+	}
+
 	// Slurm
 	if probes.SlurmReachable {
 		services["slurm"] = serviceStatusHealthy
@@ -411,7 +426,7 @@ func (s *TelemetryScraper) gatherProbes(ctx context.Context) SubsystemProbes {
 	// 1 & 2. Probe HTTP endpoints concurrently so hung vLLM pods do not starve
 	// the shared 3s probe context for MLflow, Slurm, and K8s probes.
 	var wg sync.WaitGroup
-	wg.Add(3)
+	wg.Add(4)
 	go func() {
 		defer wg.Done()
 		probes.VLLMReachable = s.probeHTTP(ctx, s.vllmURL)
@@ -423,6 +438,10 @@ func (s *TelemetryScraper) gatherProbes(ctx context.Context) SubsystemProbes {
 	go func() {
 		defer wg.Done()
 		probes.MLflowReachable = s.probeHTTP(ctx, s.mlflowURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.LiteLLMReachable = s.probeHTTP(ctx, s.litellmURL)
 	}()
 	wg.Wait()
 

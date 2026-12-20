@@ -45,6 +45,16 @@ spec:
           value: "/mnt/storage/projects"
         - name: UNIVERSITY_JWT_SECRET
           value: "mock-university-jwt-secret-shared-with-portal"
+        - name: LITELLM_URL
+          value: "http://litellm-service.services.svc.cluster.local:4000"
+        - name: LITELLM_HEALTH_URL
+          value: "http://litellm-service.services.svc.cluster.local:4000/health/liveliness"
+        - name: LITELLM_MASTER_KEY
+          valueFrom:
+            secretKeyRef:
+              name: litellm-secret
+              key: LITELLM_MASTER_KEY
+              optional: true
         volumeMounts:
         - name: storage
           mountPath: /mnt/storage

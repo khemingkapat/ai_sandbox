@@ -1,0 +1,51 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-vllm-fast-internal
+  namespace: services
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-fast
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: litellm
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: slurm
+      podSelector:
+        matchLabels:
+          app: hpc-portal
+    ports:
+    - protocol: TCP
+      port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-vllm-smart-internal
+  namespace: services
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-smart
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: litellm
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: slurm
+      podSelector:
+        matchLabels:
+          app: hpc-portal
+    ports:
+    - protocol: TCP
+      port: 8001

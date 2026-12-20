@@ -597,6 +597,75 @@ func handleGetInferenceToken(c echo.Context) error {
 	})
 }
 
+// handleGetLiteLLMKey performs a read-only cache lookup for the authenticated user's LiteLLM virtual key.
+func handleGetLiteLLMKey(c echo.Context) error {
+	userToken, ok := c.Get("user").(*jwt.Token)
+	if !ok || userToken == nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+	}
+	claims, ok := userToken.Claims.(jwt.MapClaims)
+	if !ok {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Invalid session"})
+	}
+	username, ok := claims["sun"].(string)
+	if !ok || username == "" {
+		username, _ = claims["sub"].(string)
+	}
+	if username == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Missing user in session"})
+	}
+
+	key := ""
+	if litellmClient != nil {
+		key = litellmClient.GetKey(username)
+	}
+	return c.JSON(http.StatusOK, map[string]string{
+		"api_key": key,
+	})
+}
+
+// handleCreateLiteLLMKey idempotently provisions a LiteLLM virtual API key for the authenticated user.
+// Fails open with a warning JSON response if LiteLLM is unconfigured or unavailable.
+func handleCreateLiteLLMKey(c echo.Context) error {
+	userToken, ok := c.Get("user").(*jwt.Token)
+	if !ok || userToken == nil {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
+	}
+	claims, ok := userToken.Claims.(jwt.MapClaims)
+	if !ok {
+		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Invalid session"})
+	}
+	username, ok := claims["sun"].(string)
+	if !ok || username == "" {
+		username, _ = claims["sub"].(string)
+	}
+	if username == "" {
+		return c.JSON(http.StatusBadRequest, map[string]string{"error": "Missing user in session"})
+	}
+
+	if litellmClient == nil {
+		return c.JSON(http.StatusServiceUnavailable, map[string]string{
+			"api_key": "",
+			"warning": "LiteLLM gateway is not configured",
+		})
+	}
+
+	ctx, cancel := context.WithTimeout(c.Request().Context(), defaultLiteLLMTimeout)
+	defer cancel()
+
+	key, err := litellmClient.GetOrCreateKey(ctx, username)
+	if err != nil {
+		return c.JSON(http.StatusServiceUnavailable, map[string]string{
+			"api_key": "",
+			"warning": fmt.Sprintf("LiteLLM key provisioning unavailable: %v", err),
+		})
+	}
+
+	return c.JSON(http.StatusOK, map[string]string{
+		"api_key": key,
+	})
+}
+
 // indexPage renders the main dashboard for the logged-in user.
 func indexPage(c echo.Context) error {
 	userToken := c.Get("user").(*jwt.Token)

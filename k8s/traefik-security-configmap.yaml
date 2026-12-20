@@ -21,8 +21,6 @@ data:
           service: vllm-backend
           priority: 100
           middlewares:
-            - vllm-strip-user-header
-            - vllm-forwardauth
             - vllm-ratelimit
             - vllm-inflight
         mlflow:
@@ -63,7 +61,7 @@ data:
         vllm-backend:
           loadBalancer:
             servers:
-              - url: "http://vllm-service.services.svc.cluster.local:8000"
+              - url: "http://litellm-service.services.svc.cluster.local:4000"
         mlflow-backend:
           loadBalancer:
             servers:
@@ -86,16 +84,6 @@ data:
             contentTypeNosniff: true
             browserXssFilter: true
             customFrameOptionsValue: "SAMEORIGIN"
-        vllm-strip-user-header:
-          headers:
-            customRequestHeaders:
-              X-User-Id: ""
-        vllm-forwardauth:
-          forwardAuth:
-            address: "http://127.0.0.1:8080/api/auth/vllm"
-            trustForwardHeader: true
-            authResponseHeaders:
-              - "X-User-Id"
         portal-forwardauth:
           forwardAuth:
             address: "http://127.0.0.1:8080/api/auth/verify"
@@ -109,8 +97,8 @@ data:
             burst: 5
             period: 1m
             sourceCriterion:
-              requestHeaderName: "X-User-Id"
+              ipStrategy: {}
         vllm-inflight:
           inFlightReq:
-            amount: 15
+            amount: 30
 
