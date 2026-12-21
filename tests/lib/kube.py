@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import os
 import re
+import selectors
 import subprocess
+import threading
 import time
 from collections.abc import Iterator, Sequence
 from contextlib import contextmanager
-from typing import Any, Protocol
+from typing import IO, Any, Protocol
 
 _PORT_FORWARD_RE = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+)\s+->")
 
@@ -136,12 +138,25 @@ class KubeClient:
         *,
         namespace: str,
         ignore_not_found: bool = True,
+        wait: bool = False,
         timeout: float = 30.0,
     ) -> None:
         args = ["delete", resource, name, "-n", namespace]
         if ignore_not_found:
             args.append("--ignore-not-found=true")
+        if not wait:
+            args.append("--wait=false")
         self.run(args, timeout=timeout, check=False)
+
+    @staticmethod
+    def _drain_stream(stream: IO[str] | None) -> None:
+        if stream is None:
+            return
+        try:
+            for _ in stream:
+                pass
+        except (OSError, ValueError):
+            pass
 
     @contextmanager
     def port_forward(
@@ -170,28 +185,46 @@ class KubeClient:
         )
         local_port: int | None = None
         deadline = time.monotonic() + startup_timeout
+        sel = selectors.DefaultSelector()
         try:
             assert proc.stdout is not None
-            while time.monotonic() < deadline:
+            sel.register(proc.stdout, selectors.EVENT_READ)
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    break
                 if proc.poll() is not None:
                     stderr_out = proc.stderr.read() if proc.stderr else ""
                     raise RuntimeError(
                         f"kubectl port-forward exited early ({proc.returncode}): {stderr_out}"
                     )
+                events = sel.select(timeout=min(remaining, 0.25))
+                if not events:
+                    continue
                 line = proc.stdout.readline()
+                if not line:
+                    continue
                 match = _PORT_FORWARD_RE.search(line)
                 if match:
                     local_port = int(match.group(1))
                     break
+            sel.close()
             if local_port is None:
                 raise TimeoutError(
                     f"Timed out waiting for port-forward to {namespace}/{target}:{remote_port}"
                 )
+            # Drain pipes in background so kubectl never deadlocks on a full 64 KiB pipe buffer.
+            threading.Thread(target=self._drain_stream, args=(proc.stdout,), daemon=True).start()
+            threading.Thread(target=self._drain_stream, args=(proc.stderr,), daemon=True).start()
             yield f"http://127.0.0.1:{local_port}"
         finally:
+            sel.close()
             proc.terminate()
             try:
                 proc.wait(timeout=5)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 proc.wait(timeout=5)
+            for stream in (proc.stdout, proc.stderr):
+                if stream is not None:
+                    stream.close()

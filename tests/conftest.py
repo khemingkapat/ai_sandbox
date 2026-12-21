@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
+from contextlib import suppress
 from pathlib import Path
 
 import httpx
@@ -67,6 +68,10 @@ def session_cleanup(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[li
     spawned: list[str] = []
     yield spawned
     for session_id in spawned:
-        kube.delete("pod", f"session-{session_id}", namespace=cluster_cfg.workload_ns)
-        kube.delete("svc", f"svc-{session_id}", namespace=cluster_cfg.workload_ns)
-        kube.delete("ingress", f"ing-{session_id}", namespace=cluster_cfg.workload_ns)
+        for resource, name in (
+            ("pod", f"session-{session_id}"),
+            ("svc", f"svc-{session_id}"),
+            ("ingress", f"ing-{session_id}"),
+        ):
+            with suppress(Exception):
+                kube.delete(resource, name, namespace=cluster_cfg.workload_ns, wait=False)
