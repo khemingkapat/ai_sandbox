@@ -39,9 +39,19 @@ pytestmark = pytest.mark.unit
 
 
 class _FakeRunner:
-    """In-memory CommandRunner capturing kubectl invocations for unit tests."""
+    """In-memory CommandRunner capturing kubectl invocations for unit tests.
+
+    Attributes:
+        responses: Queued ``(returncode, stdout, stderr)`` tuples to replay.
+        commands: Recorded command argv lists from each ``run()`` call.
+    """
 
     def __init__(self, responses: list[tuple[int, str, str]]) -> None:
+        """Initialize the fake command runner with a queue of responses.
+
+        Args:
+            responses: Sequence of ``(returncode, stdout, stderr)`` tuples to pop in order.
+        """
         self.responses = list(responses)
         self.commands: list[list[str]] = []
 
@@ -52,6 +62,16 @@ class _FakeRunner:
         env: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        """Record the command and return the next queued ``CompletedProcess``.
+
+        Args:
+            cmd: Command argv sequence passed by ``KubeClient``.
+            env: Optional environment dictionary (ignored by the fake).
+            timeout: Optional timeout in seconds (ignored by the fake).
+
+        Returns:
+            ``CompletedProcess`` built from the next queued response, or zeroed defaults.
+        """
         self.commands.append(list(cmd))
         rc, out, err = self.responses.pop(0) if self.responses else (0, "", "")
         return subprocess.CompletedProcess(list(cmd), rc, stdout=out, stderr=err)
@@ -390,7 +410,14 @@ def test_should_run_gpu_split(
     maint: bool,
     expected: bool,
 ) -> None:
-    """Verify dual-GPU split gating requires both GPU tiers online and not in maintenance."""
+    """Verify dual-GPU split gating requires both GPU tiers online and not in maintenance.
+
+    Args:
+        inf_gpus: Allocatable GPU count on the inference node.
+        comp_gpus: Allocatable GPU count on the compute node.
+        maint: Whether GPU maintenance mode is active.
+        expected: Expected boolean gating decision.
+    """
     should_run, reason = should_run_gpu_split(inf_gpus, comp_gpus, gpu_maintenance=maint)
     assert should_run is expected
     assert reason

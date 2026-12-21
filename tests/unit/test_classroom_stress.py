@@ -34,20 +34,40 @@ def _cp(
 
 
 class FakeClusterClient:
-    """Minimal mock ClusterClient dispatching responses by command content."""
+    """Minimal mock ClusterClient dispatching responses by command content.
+
+    Attributes:
+        calls: Recorded ``kubectl`` argument lists from every invocation.
+    """
 
     def __init__(self, handler: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> None:
+        """Initialize the fake client with a response handler callback.
+
+        Args:
+            handler: Callable mapping a ``kubectl`` argv list to a ``CompletedProcess``.
+        """
         self._handler = handler
         self.calls: list[list[str]] = []
 
     def kubectl(
         self, args: list[str], timeout: int = 30, check: bool = False
     ) -> subprocess.CompletedProcess[str]:
+        """Record the ``kubectl`` call and delegate execution to the handler.
+
+        Args:
+            args: Arguments passed to ``kubectl``.
+            timeout: Optional timeout in seconds (ignored by the fake).
+            check: Optional exit-code check flag (ignored by the fake).
+
+        Returns:
+            ``CompletedProcess`` returned by the configured handler.
+        """
         self.calls.append(args)
         return self._handler(args)
 
 
 class TestSlurmBatchSaturation:
+    """Unit tests for Slurm batch saturation tracking and error handling."""
     def test_squeue_nonzero_never_falsely_completes(self) -> None:
         """Verify non-zero squeue/sacct calls keep jobs unknown instead of marking complete."""
         def handler(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -159,6 +179,7 @@ class TestSlurmBatchSaturation:
 
 
 class TestVLLMProbesAndCLI:
+    """Unit tests for vLLM contention probes and dry-run CLI reporting."""
     def test_probe_vllm_uses_distinct_prompts_and_configured_params(self) -> None:
         """Verify vLLM contention probes send distinct prompts with configured parameters."""
         captured_vllm_payloads: list[dict[str, Any]] = []

@@ -136,7 +136,12 @@ def test_portal_service_account_cannot_read_nodes_or_secrets(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify portal-sa RBAC denies listing or reading nodes and secrets."""
+    """Verify portal-sa RBAC denies listing or reading nodes and secrets.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     sa = f"system:serviceaccount:{cluster_cfg.slurm_ns}:portal-sa"
 
     can_get_nodes = kube.run(
@@ -162,7 +167,13 @@ def test_workload_pod_omits_service_account_token(
     cluster_cfg: ClusterConfig,
     workload_probe_pod: str,
 ) -> None:
-    """Verify workload pods do not mount a Kubernetes ServiceAccount token."""
+    """Verify workload pods do not mount a Kubernetes ServiceAccount token.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        workload_probe_pod: Name of the Ready probe pod in the workload namespace.
+    """
     proc = kube.exec(
         workload_probe_pod,
         ["test", "-d", "/var/run/secrets/kubernetes.io/serviceaccount"],
@@ -184,7 +195,13 @@ def test_workload_pod_blocked_from_mariadb(
     cluster_cfg: ClusterConfig,
     workload_probe_pod: str,
 ) -> None:
-    """Verify workload pods are blocked from opening TCP connections to MariaDB:3306."""
+    """Verify workload pods are blocked from opening TCP connections to MariaDB:3306.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        workload_probe_pod: Name of the Ready probe pod in the workload namespace.
+    """
     mariadb_host = f"mariadb.{cluster_cfg.slurm_ns}.svc.cluster.local"
     proc = kube.exec(
         workload_probe_pod,
@@ -201,7 +218,12 @@ def test_inter_tenant_lateral_tcp_blocked(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify NetworkPolicies block direct lateral TCP traffic between tenant pods."""
+    """Verify NetworkPolicies block direct lateral TCP traffic between tenant pods.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     suffix = uuid.uuid4().hex[:8]
     tenant_a = f"tenant-a-{suffix}"
     tenant_b = f"tenant-b-{suffix}"
@@ -251,7 +273,12 @@ def test_traefik_redirects_http_to_https(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify Traefik redirects plain HTTP requests on port 80 to HTTPS."""
+    """Verify Traefik redirects plain HTTP requests on port 80 to HTTPS.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     with (
         kube.port_forward("svc/portal", 80, namespace=cluster_cfg.slurm_ns) as http_url,
         httpx.Client(base_url=http_url, follow_redirects=False, timeout=10.0) as client,
@@ -267,7 +294,12 @@ def test_traefik_sets_security_headers_on_https(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify Traefik emits nosniff and sameorigin security headers on HTTPS."""
+    """Verify Traefik emits nosniff and sameorigin security headers on HTTPS.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     with kube.port_forward("svc/portal", 443, namespace=cluster_cfg.slurm_ns) as raw_url:
         https_url = raw_url.replace("http://", "https://", 1)
         with httpx.Client(

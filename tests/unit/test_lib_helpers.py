@@ -19,9 +19,23 @@ pytestmark = pytest.mark.unit
 
 
 class _FakeRunner:
-    """In-memory CommandRunner double for testing KubeClient via DI."""
+    """In-memory CommandRunner double for testing KubeClient via DI.
+
+    Attributes:
+        stdout: Canned standard output returned by ``run()``.
+        stderr: Canned standard error returned by ``run()``.
+        returncode: Canned exit status returned by ``run()``.
+        calls: Recorded ``(cmd, env)`` tuples from every invocation.
+    """
 
     def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
+        """Initialize the fake command runner with canned response values.
+
+        Args:
+            stdout: Standard output string to return.
+            stderr: Standard error string to return.
+            returncode: Process exit code to return.
+        """
         self.stdout = stdout
         self.stderr = stderr
         self.returncode = returncode
@@ -34,6 +48,16 @@ class _FakeRunner:
         env: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        """Record the command invocation and return the canned result.
+
+        Args:
+            cmd: Command argv sequence passed by ``KubeClient``.
+            env: Optional environment dictionary passed to the subprocess.
+            timeout: Optional timeout in seconds (ignored by the fake).
+
+        Returns:
+            ``CompletedProcess`` populated with the canned output and exit code.
+        """
         self.calls.append((list(cmd), env))
         return subprocess.CompletedProcess(
             args=list(cmd),
@@ -44,7 +68,11 @@ class _FakeRunner:
 
 
 def test_cluster_config_defaults_from_empty_env(tmp_path: Path) -> None:
-    """Verify ClusterConfig populates expected defaults when env is empty."""
+    """Verify ClusterConfig populates expected defaults when env is empty.
+
+    Args:
+        tmp_path: Pytest temporary directory used as ``repo_root``.
+    """
     # Arrange & Act
     cfg = ClusterConfig.from_env({}, repo_root=tmp_path)
 
@@ -60,7 +88,11 @@ def test_cluster_config_defaults_from_empty_env(tmp_path: Path) -> None:
 
 
 def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
-    """Verify ClusterConfig parses kubeconfig, portal URL, and boolean env overrides."""
+    """Verify ClusterConfig parses kubeconfig, portal URL, and boolean env overrides.
+
+    Args:
+        tmp_path: Pytest temporary directory used as ``repo_root``.
+    """
     # Arrange
     env = {
         "KUBECONFIG": "/tmp/kubeconfig",
@@ -117,7 +149,12 @@ def test_decode_jwt_payload_rejects_malformed_token() -> None:
     ],
 )
 def test_parse_k8s_memory_gi(raw: object, expected: Decimal | None) -> None:
-    """Verify Kubernetes memory quantities convert accurately to GiB Decimals."""
+    """Verify Kubernetes memory quantities convert accurately to GiB Decimals.
+
+    Args:
+        raw: Raw Kubernetes memory quantity value to parse.
+        expected: Expected GiB ``Decimal`` result, or ``None`` if invalid.
+    """
     assert parse_k8s_memory_gi(raw) == expected
 
 

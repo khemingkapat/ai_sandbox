@@ -190,7 +190,11 @@ def probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
 
 
 def test_canonical_starter_notebooks_present_in_templates(repo_root: Path) -> None:
-    """Verify the repository templates directory contains starter `.ipynb` notebooks."""
+    """Verify the repository templates directory contains starter `.ipynb` notebooks.
+
+    Args:
+        repo_root: Root directory of the repository.
+    """
     notebooks = _discover_starter_notebooks(repo_root)
     assert notebooks, f"No starter notebooks found under {repo_root / _STARTER_LABS_REL}"
 
@@ -200,7 +204,13 @@ def test_seeded_starter_labs_permissions_and_count(
     cluster_cfg: ClusterConfig,
     repo_root: Path,
 ) -> None:
-    """Verify seeded starter labs enforce 1001:2001:2770 ownership and expected count."""
+    """Verify seeded starter labs enforce 1001:2001:2770 ownership and expected count.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        repo_root: Root directory of the repository.
+    """
     stat_proc = kube.exec(
         "deploy/hpc-portal",
         ["stat", "-c", "%u:%g:%a", _REMOTE_LABS_DIR],
@@ -232,7 +242,13 @@ def test_prebaked_sdk_imports(
     cluster_cfg: ClusterConfig,
     probe_pod: str,
 ) -> None:
-    """Verify core prebaked AI and data SDK packages import cleanly in the student image."""
+    """Verify core prebaked AI and data SDK packages import cleanly in the student image.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        probe_pod: Name of the running student probe pod.
+    """
     packages = [
         "polars",
         "dask",
@@ -268,7 +284,13 @@ def test_storage_erofs_and_postgres_isolation(
     cluster_cfg: ClusterConfig,
     probe_pod: str,
 ) -> None:
-    """Verify datasets/models return EROFS and PostgreSQL port 5432 is unreachable."""
+    """Verify datasets/models return EROFS and PostgreSQL port 5432 is unreachable.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        probe_pod: Name of the running student probe pod.
+    """
     script = (
         "import socket, sys\n"
         "for path in ('/mnt/storage/datasets/leak.txt', '/mnt/storage/models/leak.txt'):\n"
@@ -308,7 +330,14 @@ def test_starter_notebook_executes_headlessly(
     probe_pod: str,
     notebook_rel: str,
 ) -> None:
-    """Verify each seeded starter notebook executes cleanly via nbconvert."""
+    """Verify each seeded starter notebook executes cleanly via nbconvert.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        probe_pod: Name of the running student probe pod.
+        notebook_rel: POSIX-style path of the starter notebook relative to `starter_labs`.
+    """
     stem = Path(notebook_rel).stem
     out_name = f"exec_{probe_pod}_{stem}.ipynb"
     try:

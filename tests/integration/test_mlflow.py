@@ -95,14 +95,24 @@ def _run_ephemeral_pod(
 
 
 def test_mlflow_postgres_statefulset_ready(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify the mlflow-postgres-0 StatefulSet pod is ready."""
+    """Verify the mlflow-postgres-0 StatefulSet pod is ready.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod = kube.get_json("pod", "mlflow-postgres-0", namespace=cluster_cfg.services_ns)
     assert _is_pod_ready(pod), "mlflow-postgres-0 container is not ready"
 
 
 @pytest.mark.security
 def test_workload_cannot_reach_postgres_5432(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify workload pods are blocked from connecting to PostgreSQL on port 5432."""
+    """Verify workload pods are blocked from connecting to PostgreSQL on port 5432.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod_name = f"test-mlflow-db-iso-{uuid.uuid4().hex[:8]}"
     rc, output = _run_ephemeral_pod(
         kube,
@@ -115,7 +125,12 @@ def test_workload_cannot_reach_postgres_5432(kube: KubeClient, cluster_cfg: Clus
 
 
 def test_mlflow_server_deployment_ready(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify at least one MLflow server pod is ready in the services namespace."""
+    """Verify at least one MLflow server pod is ready in the services namespace.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pods = kube.get_json(
         "pods",
         namespace=cluster_cfg.services_ns,
@@ -132,7 +147,12 @@ def test_mlflow_server_deployment_ready(kube: KubeClient, cluster_cfg: ClusterCo
 
 
 def test_mlflow_internal_health_endpoint(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify workload pods receive OK from the internal MLflow /health endpoint."""
+    """Verify workload pods receive OK from the internal MLflow /health endpoint.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod_name = f"test-mlflow-hlth-{uuid.uuid4().hex[:8]}"
     _, output = _run_ephemeral_pod(
         kube,
@@ -145,7 +165,12 @@ def test_mlflow_internal_health_endpoint(kube: KubeClient, cluster_cfg: ClusterC
 
 
 def test_traefik_routes_mlflow_ui_and_api(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify Traefik routes both the MLflow web UI and REST experiment search API."""
+    """Verify Traefik routes both the MLflow web UI and REST experiment search API.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     ui_proc = kube.exec(
         "deploy/hpc-portal",
         ["curl", "-sk", "-m", "10", "https://127.0.0.1:443/mlflow/"],
@@ -182,7 +207,12 @@ def test_student_mlflow_logging_and_artifact_persistence(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify a student pod can log params, metrics, and artifacts persisted on the PVC."""
+    """Verify a student pod can log params, metrics, and artifacts persisted on the PVC.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     marker = uuid.uuid4().hex[:10]
     pod_name = f"test-mlflow-e2e-{marker}"
     script = (

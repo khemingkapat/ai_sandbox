@@ -226,6 +226,9 @@ def _apply_manifest(kubeconfig: str | None, manifest: str) -> None:
     Args:
         kubeconfig: Optional kubeconfig path override.
         manifest: Raw YAML manifest text sent on stdin.
+
+    Raises:
+        RuntimeError: If `kubectl apply` exits with a non-zero status code.
     """
     import os
 
@@ -272,7 +275,12 @@ def _wait_for_pod_succeeded(
 
 
 def test_student_golden_path_end_to_end(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify the full student workflow from VFS isolation through inference, MLflow, and GPU."""
+    """Verify the full student workflow from VFS isolation through inference, MLflow, and GPU.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE=true — central inference unavailable for golden path.")
 

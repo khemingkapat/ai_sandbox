@@ -66,7 +66,12 @@ def _run_ephemeral_pod(
 
 
 def test_qdrant_statefulset_ready_without_gpu(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify qdrant-0 is ready and does not request any GPU resource limits."""
+    """Verify qdrant-0 is ready and does not request any GPU resource limits.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod = kube.get_json("pod", "qdrant-0", namespace=cluster_cfg.services_ns)
     statuses = (pod.get("status") or {}).get("containerStatuses") or []
     assert statuses and statuses[0].get("ready") is True, "qdrant-0 container is not ready"
@@ -78,7 +83,12 @@ def test_qdrant_statefulset_ready_without_gpu(kube: KubeClient, cluster_cfg: Clu
 
 @pytest.mark.security
 def test_workload_cannot_reach_postgres_5432(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify workload pods are blocked from connecting to PostgreSQL on port 5432."""
+    """Verify workload pods are blocked from connecting to PostgreSQL on port 5432.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod_name = f"test-qdrant-db-iso-{uuid.uuid4().hex[:8]}"
     rc, output = _run_ephemeral_pod(
         kube,
@@ -96,7 +106,12 @@ def test_workload_cannot_reach_postgres_5432(kube: KubeClient, cluster_cfg: Clus
 
 
 def test_qdrant_internal_healthz(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify workload pods pass the internal Qdrant /healthz probe."""
+    """Verify workload pods pass the internal Qdrant /healthz probe.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     pod_name = f"test-qdrant-hlth-{uuid.uuid4().hex[:8]}"
     _, output = _run_ephemeral_pod(
         kube,
@@ -112,7 +127,12 @@ def test_traefik_routes_qdrant_healthz_and_dashboard(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify Traefik routes both Qdrant /healthz and the web dashboard."""
+    """Verify Traefik routes both Qdrant /healthz and the web dashboard.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     hlth_proc = kube.exec(
         "deploy/hpc-portal",
         ["curl", "-sk", "-m", "5", "https://127.0.0.1:443/qdrant/healthz"],
@@ -139,7 +159,12 @@ def test_qdrant_collection_lifecycle_and_persistence(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
-    """Verify Qdrant collection creation, upsert, similarity search, and PVC persistence."""
+    """Verify Qdrant collection creation, upsert, similarity search, and PVC persistence.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     suffix = uuid.uuid4().hex[:10]
     collection = f"verify_test_{suffix}"
     base_url = f"{_QDRANT_INTERNAL_URL}/collections/{collection}"

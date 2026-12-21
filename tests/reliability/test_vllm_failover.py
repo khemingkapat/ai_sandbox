@@ -100,7 +100,14 @@ def test_sibling_vllm_pod_restart_isolation(
     victim_app: str,
     survivor_app: str,
 ) -> None:
-    """Verify deleting one vLLM pod recovers cleanly without restarting its sibling."""
+    """Verify deleting one vLLM pod recovers cleanly without restarting its sibling.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        victim_app: App label of the vLLM Deployment whose pod is deleted.
+        survivor_app: App label of the sibling vLLM Deployment expected to stay Ready.
+    """
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE=true — skipping live L40 failover probe.")
 

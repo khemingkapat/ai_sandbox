@@ -106,7 +106,18 @@ def _portal_curl(
     *,
     timeout: float = 20.0,
 ) -> subprocess.CompletedProcess[str]:
-    """Run curl inside the portal pod without leaking secret headers in errors."""
+    """Run curl inside the portal pod without leaking secret headers in errors.
+
+    Args:
+        kube: Kubernetes CLI client.
+        slurm_ns: Namespace hosting the portal pod.
+        portal_pod: Name of the Running hpc-portal pod.
+        curl_args: Arguments passed to the curl command.
+        timeout: Maximum command execution duration in seconds.
+
+    Returns:
+        Completed subprocess result from executing curl inside the portal container.
+    """
     return kube.exec(
         portal_pod,
         ["curl", *curl_args],
@@ -164,7 +175,12 @@ def netpol_probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[s
 
 
 def test_inference_workloads_ready(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
-    """Verify all central inference and LiteLLM workloads complete rollout cleanly."""
+    """Verify all central inference and LiteLLM workloads complete rollout cleanly.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     _skip_if_gpu_maintenance(cluster_cfg)
     for resource in INFERENCE_WORKLOADS:
         kube.run(
@@ -176,7 +192,12 @@ def test_inference_workloads_ready(kube: KubeClient, cluster_cfg: ClusterConfig)
 def test_dual_vllm_placement_and_runtime_hardening(
     kube: KubeClient, cluster_cfg: ClusterConfig
 ) -> None:
-    """Verify vLLM Deployments run on L40 with Recreate, offline mode, and tight tolerations."""
+    """Verify vLLM Deployments run on L40 with Recreate, offline mode, and tight tolerations.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     _skip_if_gpu_maintenance(cluster_cfg)
     for name in ("vllm-smart", "vllm-fast"):
         deploy = kube.get_json("deployment", name, namespace=cluster_cfg.services_ns)
@@ -206,7 +227,12 @@ def test_dual_vllm_placement_and_runtime_hardening(
 def test_l40_vram_floor_and_readonly_model_cache(
     kube: KubeClient, cluster_cfg: ClusterConfig
 ) -> None:
-    """Query L40 VRAM on vllm-smart in services ns (never on slurmd-gpu-0)."""
+    """Query L40 VRAM on vllm-smart in services ns (never on slurmd-gpu-0).
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+    """
     _skip_if_gpu_maintenance(cluster_cfg)
     smart_pod = _find_running_pod(
         kube, cluster_cfg.services_ns, "app.kubernetes.io/name=vllm-smart"
@@ -258,7 +284,13 @@ def test_l40_vram_floor_and_readonly_model_cache(
 def test_unauthenticated_models_rejected(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
-    """Verify unauthenticated GET /v1/models requests are rejected with HTTP 401."""
+    """Verify unauthenticated GET /v1/models requests are rejected with HTTP 401.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+    """
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -271,7 +303,14 @@ def test_unauthenticated_models_rejected(
 def test_authenticated_models_expose_catalog(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, litellm_key: str
 ) -> None:
-    """Verify authenticated GET /v1/models exposes all expected served models."""
+    """Verify authenticated GET /v1/models exposes all expected served models.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+        litellm_key: Decoded LiteLLM master key for Bearer authentication.
+    """
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -294,7 +333,14 @@ def test_authenticated_models_expose_catalog(
 def test_embeddings_endpoint_returns_1024_dim(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, litellm_key: str
 ) -> None:
-    """Verify POST /v1/embeddings returns a 1024-dimensional BGE-M3 embedding."""
+    """Verify POST /v1/embeddings returns a 1024-dimensional BGE-M3 embedding.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+        litellm_key: Decoded LiteLLM master key for Bearer authentication.
+    """
     payload = json.dumps({"model": "BAAI/bge-m3", "input": "ci smoke test"})
     proc = _portal_curl(
         kube,
@@ -323,7 +369,13 @@ def test_embeddings_endpoint_returns_1024_dim(
 def test_vllm_smart_parsers_tool_calls_and_reasoning(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
-    """Verify vllm-smart parses both function tool_calls and reasoning responses."""
+    """Verify vllm-smart parses both function tool_calls and reasoning responses.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+    """
     _skip_if_gpu_maintenance(cluster_cfg)
     endpoint = f"http://vllm-smart-service.{cluster_cfg.services_ns}.svc.cluster.local:8001/v1/chat/completions"
 
@@ -401,7 +453,14 @@ def test_vllm_smart_parsers_tool_calls_and_reasoning(
 def test_litellm_admin_routes_not_exposed(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, route: str
 ) -> None:
-    """Verify LiteLLM admin routes are blocked with HTTP 404 or Portal 401."""
+    """Verify LiteLLM admin routes are blocked with HTTP 404 or Portal 401.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+        route: Admin HTTP route path to probe on the ingress endpoint.
+    """
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -423,7 +482,13 @@ def test_litellm_admin_routes_not_exposed(
 def test_random_bearer_flood_hits_rate_limit(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
-    """Verify rapid requests with random Bearer tokens trigger Traefik HTTP 429."""
+    """Verify rapid requests with random Bearer tokens trigger Traefik HTTP 429.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        portal_pod: Name of a Running hpc-portal pod.
+    """
     saw_429 = False
     for idx in range(1, 41):
         proc = _portal_curl(
@@ -452,7 +517,13 @@ def test_random_bearer_flood_hits_rate_limit(
 def test_workload_cannot_reach_litellm_postgres(
     kube: KubeClient, cluster_cfg: ClusterConfig, netpol_probe_pod: str
 ) -> None:
-    """Verify workload pods are blocked from connecting to litellm-postgres:5432."""
+    """Verify workload pods are blocked from connecting to litellm-postgres:5432.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+        netpol_probe_pod: Unique pod name created for NetworkPolicy egress probing.
+    """
     cmd = (
         f"nc -zw3 litellm-postgres.{cluster_cfg.services_ns}.svc.cluster.local 5432 "
         "&& echo CONNECTED || echo BLOCKED_TCP"
