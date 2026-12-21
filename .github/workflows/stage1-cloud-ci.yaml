@@ -111,7 +111,3 @@ jobs:
       - name: Run Offline Unit & Manifest Tests
         run: |
           uv run --frozen pytest -m unit
-
-      - name: Run Dual-GPU Split Offline Shell Mocks (temporary until pytest migration)
-        run: |
-          bash scripts/test-verify-dual-gpu-split.sh
