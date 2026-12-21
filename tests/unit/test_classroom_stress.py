@@ -9,7 +9,8 @@ from typing import Any
 from unittest import mock
 
 import pytest
-from scripts.classroom_stress import cli, reporting, services, slurm
+
+from tests.performance.classroom_stress import cli, reporting, services, slurm
 
 pytestmark = pytest.mark.unit
 

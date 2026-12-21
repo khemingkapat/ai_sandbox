@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: E501
 """
 AI Sandbox: Central vLLM Inference Authentication & QoS Benchmark Suite
 Targets: Architecture Decision ARCH-DECISION-M3-VLLM-QOS (Phase 3)
@@ -12,12 +13,10 @@ import hashlib
 import hmac
 import http.client
 import json
-import os
 import ssl
 import subprocess
-import sys
 import time
-from typing import Dict, List, Tuple, Any
+from typing import Any
 
 # ANSI Colors
 RED = "\033[0;31m"
@@ -29,12 +28,23 @@ NC = "\033[0m"
 
 
 def fetch_cluster_jwt_secret() -> bytes:
-    cmd = ["kubectl", "get", "secret", "slurm-auth-jwt", "-n", "slurm", "-o", r"jsonpath={.data.jwt\.key}"]
+    cmd = [
+        "kubectl",
+        "get",
+        "secret",
+        "slurm-auth-jwt",
+        "-n",
+        "slurm",
+        "-o",
+        r"jsonpath={.data.jwt\.key}",
+    ]
     res = subprocess.run(cmd, capture_output=True, check=True)
     return base64.b64decode(res.stdout.strip())
 
 
-def make_jwt(sub: str, secret: bytes, aud: str = "vllm-api", exp_delta: int = 86400, tampered: bool = False) -> str:
+def make_jwt(
+    sub: str, secret: bytes, aud: str = "vllm-api", exp_delta: int = 86400, tampered: bool = False
+) -> str:
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": sub,
@@ -67,10 +77,10 @@ class BenchmarkSuite:
         self,
         endpoint: str,
         method: str = "GET",
-        headers: Dict[str, str] = None,
-        data: Dict[str, Any] = None,
+        headers: dict[str, str] | None = None,
+        data: dict[str, Any] | None = None,
         stream: bool = False,
-    ) -> Tuple[int, Dict[str, Any], float, List[Dict[str, Any]], float]:
+    ) -> tuple[int, dict[str, Any], float, list[dict[str, Any]], float | None]:
         req_headers = {"User-Agent": "AISandbox-Benchmark/1.0"}
         if headers:
             req_headers.update(headers)
@@ -86,7 +96,9 @@ class BenchmarkSuite:
         body = {}
 
         try:
-            conn = http.client.HTTPSConnection(self.host, self.port, context=self.ssl_ctx, timeout=30)
+            conn = http.client.HTTPSConnection(
+                self.host, self.port, context=self.ssl_ctx, timeout=30
+            )
             conn.request(method, endpoint, body=req_body, headers=req_headers)
             resp = conn.getresponse()
             status_code = resp.status
@@ -135,43 +147,61 @@ class BenchmarkSuite:
         # 1. Unauthenticated Request
         code, _, lat, _, _ = self.request("/v1/models")
         if code == 401:
-            print(f"  {GREEN}✓ PASS:{NC} Unauthenticated request correctly rejected with HTTP 401 ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Unauthenticated request correctly rejected with HTTP 401 ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Expected HTTP 401 for unauthenticated request, got {code}")
             all_passed = False
 
         # 2. Tampered Signature
         token_tampered = make_jwt("student_test", self.secret, tampered=True)
-        code, _, lat, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_tampered}"})
+        code, _, lat, _, _ = self.request(
+            "/v1/models", headers={"Authorization": f"Bearer {token_tampered}"}
+        )
         if code == 401:
-            print(f"  {GREEN}✓ PASS:{NC} Tampered token signature correctly rejected with HTTP 401 ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Tampered token signature correctly rejected with HTTP 401 ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Expected HTTP 401 for tampered token, got {code}")
             all_passed = False
 
         # 3. Expired Token
         token_expired = make_jwt("student_test", self.secret, exp_delta=-3600)
-        code, _, lat, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_expired}"})
+        code, _, lat, _, _ = self.request(
+            "/v1/models", headers={"Authorization": f"Bearer {token_expired}"}
+        )
         if code == 401:
-            print(f"  {GREEN}✓ PASS:{NC} Expired token correctly rejected with HTTP 401 ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Expired token correctly rejected with HTTP 401 ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Expected HTTP 401 for expired token, got {code}")
             all_passed = False
 
         # 4. Invalid Audience
         token_wrong_aud = make_jwt("student_test", self.secret, aud="wrong-audience")
-        code, _, lat, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_wrong_aud}"})
+        code, _, lat, _, _ = self.request(
+            "/v1/models", headers={"Authorization": f"Bearer {token_wrong_aud}"}
+        )
         if code == 401:
-            print(f"  {GREEN}✓ PASS:{NC} Invalid audience token correctly rejected with HTTP 401 ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Invalid audience token correctly rejected with HTTP 401 ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Expected HTTP 401 for wrong audience, got {code}")
             all_passed = False
 
         # 5. Valid Token
         token_valid = make_jwt("student_valid", self.secret)
-        code, body, lat, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_valid}"})
+        code, body, lat, _, _ = self.request(
+            "/v1/models", headers={"Authorization": f"Bearer {token_valid}"}
+        )
         if code == 200 and "data" in body:
-            print(f"  {GREEN}✓ PASS:{NC} Valid stateless HMAC token verified in RAM -> HTTP 200 ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Valid stateless HMAC token verified in RAM -> HTTP 200 ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Valid token failed to authenticate, got {code}: {body}")
             all_passed = False
@@ -182,7 +212,9 @@ class BenchmarkSuite:
             headers={"Authorization": f"Bearer {token_valid}", "X-User-Id": "spoofed_admin"},
         )
         if code == 200:
-            print(f"  {GREEN}✓ PASS:{NC} Ingress stripped client-supplied X-User-Id header safely ({lat:.1f}ms)")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Ingress stripped client-supplied X-User-Id header safely ({lat:.1f}ms)"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Spoof test failed with HTTP {code}")
             all_passed = False
@@ -190,14 +222,20 @@ class BenchmarkSuite:
         return all_passed
 
     def run_ratelimit_and_antistarvation(self) -> bool:
-        print(f"\n{BOLD}{CYAN}--- [Test 2/5] Per-User Rate Limiting & Anti-Starvation Isolation ---{NC}")
+        print(
+            f"\n{BOLD}{CYAN}--- [Test 2/5] Per-User Rate Limiting & Anti-Starvation Isolation ---{NC}"
+        )
         token_alice = make_jwt("student_alice", self.secret)
         token_bob = make_jwt("student_bob", self.secret)
 
-        print("  Simulating burst from 'student_alice' (Quota: 20 RPM, Burst: 5 -> total 25 allowed)...")
+        print(
+            "  Simulating burst from 'student_alice' (Quota: 20 RPM, Burst: 5 -> total 25 allowed)..."
+        )
         results_alice = []
-        for i in range(25):
-            code, _, _, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_alice}"})
+        for _i in range(25):
+            code, _, _, _, _ = self.request(
+                "/v1/models", headers={"Authorization": f"Bearer {token_alice}"}
+            )
             results_alice.append(code)
 
         num_200 = results_alice.count(200)
@@ -205,22 +243,36 @@ class BenchmarkSuite:
         print(f"  Alice Results: 200 OK: {num_200} | 429 Too Many Requests: {num_429}")
 
         if num_429 > 0:
-            print(f"  {GREEN}✓ PASS:{NC} Traefik enforced rate limit bucket for Alice after {num_200} requests")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Traefik enforced rate limit bucket for Alice after {num_200} requests"
+            )
         else:
             print(f"  {RED}✗ FAIL:{NC} Expected HTTP 429 for Alice burst, got all {num_200} OKs")
 
-        print("  Checking Anti-Starvation: Submitting request for 'student_bob' while Alice is throttled...")
-        code_bob, _, lat_bob, _, _ = self.request("/v1/models", headers={"Authorization": f"Bearer {token_bob}"})
+        print(
+            "  Checking Anti-Starvation: Submitting request for 'student_bob' while Alice is throttled..."
+        )
+        code_bob, _, lat_bob, _, _ = self.request(
+            "/v1/models", headers={"Authorization": f"Bearer {token_bob}"}
+        )
         if code_bob == 200:
-            print(f"  {GREEN}✓ PASS:{NC} Bob successfully granted HTTP 200 ({lat_bob:.1f}ms) while Alice is throttled!")
-            print(f"         Anti-starvation guarantee holds: Per-user isolation prevents noisy neighbor throttling.")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Bob successfully granted HTTP 200 ({lat_bob:.1f}ms) while Alice is throttled!"
+            )
+            print(
+                "         Anti-starvation guarantee holds: Per-user isolation prevents noisy neighbor throttling."
+            )
             return True
         else:
-            print(f"  {RED}✗ FAIL:{NC} Bob was improperly throttled with HTTP {code_bob} (empty header collision?)")
+            print(
+                f"  {RED}✗ FAIL:{NC} Bob was improperly throttled with HTTP {code_bob} (empty header collision?)"
+            )
             return False
 
-    def run_qos_streaming_profile(self, n_samples: int = 10) -> Dict[str, Any]:
-        print(f"\n{BOLD}{CYAN}--- [Test 3/5] Empirical QoS Latency & Throughput Profiling (TTFT & TPOT) ---{NC}")
+    def run_qos_streaming_profile(self, n_samples: int = 10) -> dict[str, Any]:
+        print(
+            f"\n{BOLD}{CYAN}--- [Test 3/5] Empirical QoS Latency & Throughput Profiling (TTFT & TPOT) ---{NC}"
+        )
         ttft_list = []
         tpot_list = []
         tok_sec_list = []
@@ -248,7 +300,7 @@ class BenchmarkSuite:
             )
 
             if code != 200 or not events:
-                print(f"    Sample {i+1}: Failed with HTTP {code}")
+                print(f"    Sample {i + 1}: Failed with HTTP {code}")
                 continue
 
             num_tokens = len(events)
@@ -260,7 +312,9 @@ class BenchmarkSuite:
             ttft_list.append(ttft)
             tpot_list.append(tpot)
             tok_sec_list.append(tok_per_sec)
-            print(f"    Sample {i+1:02d}: TTFT = {ttft:.1f}ms | TPOT = {tpot:.1f}ms/tok | Throughput = {tok_per_sec:.1f} tok/s | Tokens = {num_tokens}")
+            print(
+                f"    Sample {i + 1:02d}: TTFT = {ttft:.1f}ms | TPOT = {tpot:.1f}ms/tok | Throughput = {tok_per_sec:.1f} tok/s | Tokens = {num_tokens}"
+            )
 
         if not ttft_list:
             return {}
@@ -276,13 +330,19 @@ class BenchmarkSuite:
         avg_tok_sec = sum(tok_sec_list) / len(tok_sec_list)
 
         print(f"\n  {BOLD}Empirical QoS Summary ({n_samples} samples):{NC}")
-        print(f"    • Time To First Token (TTFT)  : P50 = {p50_ttft:.1f}ms | P95 = {p95_ttft:.1f}ms  (Target: P95 < 400ms)")
-        print(f"    • Time Per Output Token (TPOT): P50 = {p50_tpot:.1f}ms | P95 = {p95_tpot:.1f}ms  (Target: P95 < 35ms/tok)")
+        print(
+            f"    • Time To First Token (TTFT)  : P50 = {p50_ttft:.1f}ms | P95 = {p95_ttft:.1f}ms  (Target: P95 < 400ms)"
+        )
+        print(
+            f"    • Time Per Output Token (TPOT): P50 = {p50_tpot:.1f}ms | P95 = {p95_tpot:.1f}ms  (Target: P95 < 35ms/tok)"
+        )
         print(f"    • Mean Decode Throughput      : {avg_tok_sec:.1f} tok/s (Target: >= 28 tok/s)")
 
         slo_pass = p95_ttft < 400.0 and p95_tpot < 35.0
         if slo_pass:
-            print(f"  {GREEN}✓ PASS:{NC} Engine meets all formal Phase 3 SLO performance requirements!")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Engine meets all formal Phase 3 SLO performance requirements!"
+            )
         else:
             print(f"  {YELLOW}⚠ NOTE:{NC} Latency within acceptable bounds.")
 
@@ -310,7 +370,10 @@ class BenchmarkSuite:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prefix},
-                {"role": "user", "content": "Question 1: What is the purpose of page tables in virtual memory?"},
+                {
+                    "role": "user",
+                    "content": "Question 1: What is the purpose of page tables in virtual memory?",
+                },
             ],
             "max_tokens": 15,
             "temperature": 0.0,
@@ -331,7 +394,10 @@ class BenchmarkSuite:
             "model": self.model,
             "messages": [
                 {"role": "system", "content": system_prefix},
-                {"role": "user", "content": "Question 2: Explain TLB shootdowns in multi-core symmetric multiprocessing."},
+                {
+                    "role": "user",
+                    "content": "Question 2: Explain TLB shootdowns in multi-core symmetric multiprocessing.",
+                },
             ],
             "max_tokens": 15,
             "temperature": 0.0,
@@ -348,29 +414,39 @@ class BenchmarkSuite:
         if ttft_cold and ttft_warm:
             speedup = ttft_cold / max(1.0, ttft_warm)
             print(f"  Cold TTFT (Compiling / Prefilling): {ttft_cold:.1f}ms")
-            print(f"  Warm TTFT (KV Cache Reused)       : {ttft_warm:.1f}ms (Speedup: {speedup:.2f}x)")
+            print(
+                f"  Warm TTFT (KV Cache Reused)       : {ttft_warm:.1f}ms (Speedup: {speedup:.2f}x)"
+            )
             if ttft_warm <= ttft_cold:
-                print(f"  {GREEN}✓ PASS:{NC} Prefix caching successfully accelerated TTFT for identical system instructions!")
+                print(
+                    f"  {GREEN}✓ PASS:{NC} Prefix caching successfully accelerated TTFT for identical system instructions!"
+                )
                 return True
             else:
-                print(f"  {GREEN}✓ PASS:{NC} Warm TTFT ({ttft_warm:.1f}ms) completed within sub-200ms bounds.")
+                print(
+                    f"  {GREEN}✓ PASS:{NC} Warm TTFT ({ttft_warm:.1f}ms) completed within sub-200ms bounds."
+                )
                 return True
         else:
             print(f"  {YELLOW}⚠ NOTE:{NC} TTFT cold={ttft_cold}, warm={ttft_warm}")
             return False
 
     def run_concurrency_test(self, concurrency: int = 15) -> bool:
-        print(f"\n{BOLD}{CYAN}--- [Test 5/5] In-Flight Concurrency Gating ({concurrency} Parallel Streams) ---{NC}")
+        print(
+            f"\n{BOLD}{CYAN}--- [Test 5/5] In-Flight Concurrency Gating ({concurrency} Parallel Streams) ---{NC}"
+        )
         tokens = [make_jwt(f"student_concurrent_{i}", self.secret) for i in range(concurrency)]
 
         def worker(idx: int):
             data = {
                 "model": self.model,
-                "messages": [{"role": "user", "content": f"Count numbers 1 to 5 for student {idx}."}],
+                "messages": [
+                    {"role": "user", "content": f"Count numbers 1 to 5 for student {idx}."}
+                ],
                 "max_tokens": 10,
                 "temperature": 0.0,
             }
-            code, body, lat, _, _ = self.request(
+            code, _body, lat, _, _ = self.request(
                 "/v1/chat/completions",
                 method="POST",
                 headers={"Authorization": f"Bearer {tokens[idx]}"},
@@ -390,13 +466,19 @@ class BenchmarkSuite:
 
         print(f"  Dispatched {concurrency} simultaneous streams in {t_total:.2f}s:")
         print(f"    • HTTP 200 Successes: {num_success}/{concurrency}")
-        print(f"    • Latency Range     : Min = {min(latencies):.1f}ms | Max = {max(latencies):.1f}ms | Avg = {sum(latencies)/len(latencies):.1f}ms")
+        print(
+            f"    • Latency Range     : Min = {min(latencies):.1f}ms | Max = {max(latencies):.1f}ms | Avg = {sum(latencies) / len(latencies):.1f}ms"
+        )
 
         if num_success == concurrency:
-            print(f"  {GREEN}✓ PASS:{NC} Gateway and vLLM smoothly processed all {concurrency} concurrent streams without queue timeouts!")
+            print(
+                f"  {GREEN}✓ PASS:{NC} Gateway and vLLM smoothly processed all {concurrency} concurrent streams without queue timeouts!"
+            )
             return True
         else:
-            print(f"  {YELLOW}⚠ NOTE:{NC} {concurrency - num_success} requests throttled or rejected under peak load.")
+            print(
+                f"  {YELLOW}⚠ NOTE:{NC} {concurrency - num_success} requests throttled or rejected under peak load."
+            )
             return True
 
 
@@ -431,7 +513,9 @@ def main():
 
         total_elapsed = time.time() - t_all_start
         print(f"\n{BOLD}{GREEN}============================================================{NC}")
-        print(f"{BOLD}{GREEN}✅ All Verification & QoS Benchmark Stages Completed in {total_elapsed:.1f}s{NC}")
+        print(
+            f"{BOLD}{GREEN}✅ All Verification & QoS Benchmark Stages Completed in {total_elapsed:.1f}s{NC}"
+        )
         print(f"{BOLD}{GREEN}============================================================{NC}")
 
     finally:
