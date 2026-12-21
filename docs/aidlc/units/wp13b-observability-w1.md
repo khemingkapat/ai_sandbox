@@ -1,6 +1,6 @@
 # Unit: WP13-B — Wave 1: Metrics Stack, GPU/Slurm/LLM Exporters & Email Alerts
 
-Status: tests-locked (Gate C)
+Status: done (Gate D)
 Parent GitHub WP: #104 (Parent Epic #19)
 Exploratory? no
 
@@ -119,4 +119,4 @@ None — all 3 strategic decisions resolved at Phase 1.1 and all 17 audit critiq
 
 ## Bolt Log (Updated at Gate D)
 
-- *(Pending Gate D closure)*
+- **2026-12-21 (Gate D Accepted):** Deployed `kube-prometheus-stack` + Mailpit pinned to `ai-worker1` (`local-path` 20Gi TSDB, `30d`/`15GB`), standalone unprivileged `dcgm-exporter` (zero GPU claim, L40 + RTX 3060 Ti), Slurm native OpenMetrics, LiteLLM Prometheus callback, `hpc-portal` internal `/metrics` (`prometheus/client_golang`), least-privilege NetworkPolicies, 4 Grafana dashboards at `/grafana`, and Traefik `/metrics` 403 block. Verified Stage 1 (`go vet`, `golangci-lint`, `go test -race`, `lint-k8s.sh` 42/42, `ruff`, `pyright`, `pytest -m unit` 77/77), Stage 2 live cluster (`pytest` 7/7 passed), `check-gate-d.py` (`ok: true`, 0 tampered/out-of-scope files), and `pro` Result Auditor (`🟡 WARNING`, 0 blocking issues; follow-up hardening noted for `/grafana/metrics` edge block & vLLM token panel).
