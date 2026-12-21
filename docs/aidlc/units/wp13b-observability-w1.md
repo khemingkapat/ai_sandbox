@@ -1,6 +1,6 @@
 # Unit: WP13-B — Wave 1: Metrics Stack, GPU/Slurm/LLM Exporters & Email Alerts
 
-Status: approved (Gate A+B)
+Status: tests-locked (Gate C)
 Parent GitHub WP: #104 (Parent Epic #19)
 Exploratory? no
 
