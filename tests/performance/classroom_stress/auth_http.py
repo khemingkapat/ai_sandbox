@@ -20,7 +20,7 @@ def b64url_encode(data: bytes) -> str:
         data: Raw byte sequence to encode.
 
     Returns:
-        URL-safe Base64 string without trailing ``=`` padding.
+        URL-safe Base64 string without trailing `=` padding.
     """
     return base64.urlsafe_b64encode(data).decode("ascii").rstrip("=")
 
@@ -33,7 +33,7 @@ def make_hs256_jwt(payload: dict[str, Any], secret: bytes) -> str:
         secret: Shared HMAC-SHA256 signing key bytes.
 
     Returns:
-        Compact ``header.payload.signature`` JWT string.
+        Compact `header.payload.signature` JWT string.
     """
     header = {"alg": "HS256", "typ": "JWT"}
     h_str = b64url_encode(json.dumps(header, separators=(",", ":")).encode("utf-8"))
@@ -54,9 +54,9 @@ def make_unified_student_jwt(
     /mnt/storage/projects/.
 
     Args:
-        sub: Student subject identifier (also populated in ``student_id`` and ``tenant_id``).
+        sub: Student subject identifier (also populated in `student_id` and `tenant_id`).
         secret: Shared HS256 signing secret configured on the Portal deployment.
-        prj: Pre-existing project slug claim. Defaults to ``"project1"``.
+        prj: Pre-existing project slug claim. Defaults to `"project1"`.
         exp_delta: Token lifetime in seconds from the current Unix timestamp.
 
     Returns:
@@ -82,11 +82,11 @@ def make_vllm_jwt(sub: str, secret: bytes, exp_delta: int = 3600) -> str:
 
     Args:
         sub: Subject identifier recorded in the token.
-        secret: Shared HS256 signing key bytes from the ``slurm-auth-jwt`` Secret.
+        secret: Shared HS256 signing key bytes from the `slurm-auth-jwt` Secret.
         exp_delta: Token lifetime in seconds from the current Unix timestamp.
 
     Returns:
-        HS256-signed JWT string scoped to the ``vllm-api`` audience.
+        HS256-signed JWT string scoped to the `vllm-api` audience.
     """
     now = int(time.time())
     payload = {
@@ -109,16 +109,16 @@ def http_request(
     use_https: bool = False,
     timeout: float = 30.0,
 ) -> tuple[int, dict[str, str], bytes, float]:
-    """Perform an HTTP/HTTPS request using stdlib ``http.client`` and measure latency.
+    """Perform an HTTP/HTTPS request using stdlib `http.client` and measure latency.
 
     HTTPS connections skip certificate verification to support local port-forwards
     to Traefik using self-signed or cluster-internal certificates. Transport
-    exceptions are caught and returned as status ``0`` with the error message bytes.
+    exceptions are caught and returned as status `0` with the error message bytes.
 
     Args:
         host: Target hostname or IP address.
         port: Target TCP port number.
-        method: HTTP verb (for example, ``"GET"`` or ``"POST"``).
+        method: HTTP verb (for example, `"GET"` or `"POST"`).
         path: Request target path including any query string.
         headers: Optional mapping of HTTP request headers.
         body: Optional raw request body bytes.
@@ -126,8 +126,8 @@ def http_request(
         timeout: Socket timeout in seconds.
 
     Returns:
-        Tuple of ``(status_code, lowercased_headers, response_body, latency_ms)``.
-        ``status_code`` is ``0`` when a connection or protocol exception occurs.
+        Tuple of `(status_code, lowercased_headers, response_body, latency_ms)`.
+        `status_code` is `0` when a connection or protocol exception occurs.
     """
     t0 = time.perf_counter()
     conn: http.client.HTTPConnection

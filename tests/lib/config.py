@@ -15,10 +15,10 @@ def _parse_bool(raw: str | None, *, default: bool = False) -> bool:
 
     Args:
         raw: Raw environment variable value, or None if unset.
-        default: Fallback value returned when ``raw`` is None.
+        default: Fallback value returned when `raw` is None.
 
     Returns:
-        True for truthy strings (``1``, ``true``, ``yes``, ``on``), otherwise False.
+        True for truthy strings (`1`, `true`, `yes`, `on`), otherwise False.
     """
     if raw is None:
         return default
@@ -31,14 +31,14 @@ class ClusterConfig:
 
     Attributes:
         repo_root: Absolute path to the repository root directory.
-        kubeconfig: Optional kubeconfig path passed to ``kubectl`` subprocesses.
+        kubeconfig: Optional kubeconfig path passed to `kubectl` subprocesses.
         slurm_ns: Kubernetes namespace hosting Slurm and Portal control plane.
         services_ns: Kubernetes namespace hosting shared AI services.
         workload_ns: Kubernetes namespace hosting untrusted student session pods.
         portal_url: Optional pre-forwarded Portal base URL; skips port-forwarding when set.
         gateway_url: External Traefik gateway base URL.
         jwt_secret: Shared HS256 secret used by dev/test JWT minting.
-        tls_verify: Whether ``httpx`` verifies TLS certificates on Portal calls.
+        tls_verify: Whether `httpx` verifies TLS certificates on Portal calls.
         gpu_maintenance: Whether the L40 inference GPU is intentionally offline.
     """
 
@@ -60,14 +60,14 @@ class ClusterConfig:
         *,
         repo_root: Path | None = None,
     ) -> ClusterConfig:
-        """Build a ``ClusterConfig`` from environment variables.
+        """Build a `ClusterConfig` from environment variables.
 
         Args:
-            environ: Mapping of environment variables. Defaults to ``os.environ``.
+            environ: Mapping of environment variables. Defaults to `os.environ`.
             repo_root: Optional repository root override for unit tests.
 
         Returns:
-            Populated immutable ``ClusterConfig`` instance.
+            Populated immutable `ClusterConfig` instance.
         """
         env = os.environ if environ is None else environ
         root = repo_root or Path(__file__).resolve().parents[2]

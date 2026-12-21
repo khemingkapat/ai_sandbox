@@ -19,7 +19,7 @@ def render_markdown_summary(report: dict[str, Any]) -> str:
     """Render a stress-test report dictionary as a Markdown summary table.
 
     Args:
-        report: Structured stress-test report matching schema version ``"1.0"``.
+        report: Structured stress-test report matching schema version `"1.0"`.
 
     Returns:
         Markdown document string including run metadata, verdict, and step table.
@@ -76,7 +76,7 @@ def build_dry_run_report(cfg: HarnessConfig) -> dict[str, Any]:
         cfg: Parsed harness configuration controlling steps and probe options.
 
     Returns:
-        Schema-compatible preview report dictionary with ``dry_run`` set to ``True``.
+        Schema-compatible preview report dictionary with `dry_run` set to `True`.
     """
     steps_preview = []
     for n in cfg.steps:
@@ -189,7 +189,7 @@ def write_outputs(report: dict[str, Any], cfg: HarnessConfig) -> None:
 
     Args:
         report: Structured stress-test report dictionary to serialize.
-        cfg: Harness configuration providing optional ``output_json`` and ``output_md`` paths.
+        cfg: Harness configuration providing optional `output_json` and `output_md` paths.
     """
     md_text = render_markdown_summary(report)
     if cfg.output_json:

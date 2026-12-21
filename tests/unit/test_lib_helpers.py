@@ -22,10 +22,10 @@ class _FakeRunner:
     """In-memory CommandRunner double for testing KubeClient via DI.
 
     Attributes:
-        stdout: Canned standard output returned by ``run()``.
-        stderr: Canned standard error returned by ``run()``.
-        returncode: Canned exit status returned by ``run()``.
-        calls: Recorded ``(cmd, env)`` tuples from every invocation.
+        stdout: Canned standard output returned by `run()`.
+        stderr: Canned standard error returned by `run()`.
+        returncode: Canned exit status returned by `run()`.
+        calls: Recorded `(cmd, env)` tuples from every invocation.
     """
 
     def __init__(self, stdout: str = "", stderr: str = "", returncode: int = 0) -> None:
@@ -51,12 +51,12 @@ class _FakeRunner:
         """Record the command invocation and return the canned result.
 
         Args:
-            cmd: Command argv sequence passed by ``KubeClient``.
+            cmd: Command argv sequence passed by `KubeClient`.
             env: Optional environment dictionary passed to the subprocess.
             timeout: Optional timeout in seconds (ignored by the fake).
 
         Returns:
-            ``CompletedProcess`` populated with the canned output and exit code.
+            `CompletedProcess` populated with the canned output and exit code.
         """
         self.calls.append((list(cmd), env))
         return subprocess.CompletedProcess(
@@ -71,7 +71,7 @@ def test_cluster_config_defaults_from_empty_env(tmp_path: Path) -> None:
     """Verify ClusterConfig populates expected defaults when env is empty.
 
     Args:
-        tmp_path: Pytest temporary directory used as ``repo_root``.
+        tmp_path: Pytest temporary directory used as `repo_root`.
     """
     # Arrange & Act
     cfg = ClusterConfig.from_env({}, repo_root=tmp_path)
@@ -91,7 +91,7 @@ def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
     """Verify ClusterConfig parses kubeconfig, portal URL, and boolean env overrides.
 
     Args:
-        tmp_path: Pytest temporary directory used as ``repo_root``.
+        tmp_path: Pytest temporary directory used as `repo_root`.
     """
     # Arrange
     env = {
@@ -153,7 +153,7 @@ def test_parse_k8s_memory_gi(raw: object, expected: Decimal | None) -> None:
 
     Args:
         raw: Raw Kubernetes memory quantity value to parse.
-        expected: Expected GiB ``Decimal`` result, or ``None`` if invalid.
+        expected: Expected GiB `Decimal` result, or `None` if invalid.
     """
     assert parse_k8s_memory_gi(raw) == expected
 

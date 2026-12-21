@@ -282,7 +282,7 @@ def test_litellm_workloads_pin_worker1_and_use_secret_key_refs(
     Args:
         repo_root: Root directory of the repository.
         rel_path: Repository-relative path to the workload manifest.
-        kind: Kubernetes resource kind (e.g. ``StatefulSet`` or ``Deployment``).
+        kind: Kubernetes resource kind (e.g. `StatefulSet` or `Deployment`).
         name: Expected metadata name of the workload resource.
     """
     docs = load_yaml_docs(repo_root / rel_path)

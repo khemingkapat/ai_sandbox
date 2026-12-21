@@ -42,15 +42,15 @@ class _FakeRunner:
     """In-memory CommandRunner capturing kubectl invocations for unit tests.
 
     Attributes:
-        responses: Queued ``(returncode, stdout, stderr)`` tuples to replay.
-        commands: Recorded command argv lists from each ``run()`` call.
+        responses: Queued `(returncode, stdout, stderr)` tuples to replay.
+        commands: Recorded command argv lists from each `run()` call.
     """
 
     def __init__(self, responses: list[tuple[int, str, str]]) -> None:
         """Initialize the fake command runner with a queue of responses.
 
         Args:
-            responses: Sequence of ``(returncode, stdout, stderr)`` tuples to pop in order.
+            responses: Sequence of `(returncode, stdout, stderr)` tuples to pop in order.
         """
         self.responses = list(responses)
         self.commands: list[list[str]] = []
@@ -62,15 +62,15 @@ class _FakeRunner:
         env: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
-        """Record the command and return the next queued ``CompletedProcess``.
+        """Record the command and return the next queued `CompletedProcess`.
 
         Args:
-            cmd: Command argv sequence passed by ``KubeClient``.
+            cmd: Command argv sequence passed by `KubeClient`.
             env: Optional environment dictionary (ignored by the fake).
             timeout: Optional timeout in seconds (ignored by the fake).
 
         Returns:
-            ``CompletedProcess`` built from the next queued response, or zeroed defaults.
+            `CompletedProcess` built from the next queued response, or zeroed defaults.
         """
         self.commands.append(list(cmd))
         rc, out, err = self.responses.pop(0) if self.responses else (0, "", "")

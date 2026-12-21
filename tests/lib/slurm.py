@@ -14,7 +14,7 @@ _UUID_RE = re.compile(r"(gpu-[0-9a-f-]+)", re.IGNORECASE)
 
 @dataclass(frozen=True)
 class SinfoNode:
-    """Single node entry parsed from ``sinfo -h -o '%N|%G'``.
+    """Single node entry parsed from `sinfo -h -o '%N|%G'`.
 
     Attributes:
         node: Slurm node name.
@@ -27,11 +27,11 @@ class SinfoNode:
 
 @dataclass(frozen=True)
 class SqueueJob:
-    """Single job entry parsed from ``squeue -h -o '%T|%R'``.
+    """Single job entry parsed from `squeue -h -o '%T|%R'`.
 
     Attributes:
         job_id: Slurm job identifier.
-        state: Current Slurm job state (e.g., ``'PENDING'``, ``'RUNNING'``).
+        state: Current Slurm job state (e.g., `'PENDING'`, `'RUNNING'`).
         reason: State reason string with enclosing parentheses removed.
     """
 
@@ -41,26 +41,26 @@ class SqueueJob:
 
 
 def normalize_gpu_uuid(raw: str) -> str:
-    """Extract and lowercase a canonical ``gpu-...`` UUID from nvidia-smi or NVML output.
+    """Extract and lowercase a canonical `gpu-...` UUID from nvidia-smi or NVML output.
 
     Args:
         raw: Raw text output potentially containing a GPU UUID.
 
     Returns:
-        Lowercased ``gpu-...`` UUID string, or an empty string if none is found.
+        Lowercased `gpu-...` UUID string, or an empty string if none is found.
     """
     match = _UUID_RE.search(raw)
     return match.group(1).lower() if match else ""
 
 
 def parse_sinfo_nodes(output: str) -> list[SinfoNode]:
-    """Parse lines formatted as ``<node>|<gres>`` from ``sinfo -h -o '%N|%G'``.
+    """Parse lines formatted as `<node>|<gres>` from `sinfo -h -o '%N|%G'`.
 
     Args:
-        output: Raw stdout from ``sinfo -h -o '%N|%G'``.
+        output: Raw stdout from `sinfo -h -o '%N|%G'`.
 
     Returns:
-        List of parsed ``SinfoNode`` entries for non-empty lines.
+        List of parsed `SinfoNode` entries for non-empty lines.
     """
     nodes: list[SinfoNode] = []
     for raw_line in output.splitlines():
@@ -76,14 +76,14 @@ def parse_sinfo_nodes(output: str) -> list[SinfoNode]:
 
 
 def is_partition_up(output: str) -> bool:
-    """Return True when ``sinfo -h -p <partition>`` reports ``up`` and a healthy node state.
+    """Return True when `sinfo -h -p <partition>` reports `up` and a healthy node state.
 
     Args:
-        output: Raw stdout from ``sinfo -h -p <partition>``.
+        output: Raw stdout from `sinfo -h -p <partition>`.
 
     Returns:
-        True if the partition is ``up`` and includes at least one healthy node state
-        (``idle``, ``mix``, ``alloc``, or ``plnd``), otherwise False.
+        True if the partition is `up` and includes at least one healthy node state
+        (`idle`, `mix`, `alloc`, or `plnd`), otherwise False.
     """
     healthy_states = {"idle", "mix", "alloc", "plnd"}
     tokens = {tok.strip().lower().rstrip("*~-#") for tok in output.split() if tok.strip()}
@@ -91,14 +91,14 @@ def is_partition_up(output: str) -> bool:
 
 
 def parse_squeue_job(output: str, *, job_id: str = "") -> SqueueJob | None:
-    """Parse the first non-empty ``<state>|<reason>`` line from ``squeue -h -o '%T|%R'``.
+    """Parse the first non-empty `<state>|<reason>` line from `squeue -h -o '%T|%R'`.
 
     Args:
-        output: Raw stdout from ``squeue -h -o '%T|%R'``.
+        output: Raw stdout from `squeue -h -o '%T|%R'`.
         job_id: Optional Slurm job ID to attach to the returned record.
 
     Returns:
-        Parsed ``SqueueJob`` for the first non-empty line, or None if output is empty.
+        Parsed `SqueueJob` for the first non-empty line, or None if output is empty.
     """
     for raw_line in output.splitlines():
         line = raw_line.strip()
@@ -114,7 +114,7 @@ def parse_squeue_job(output: str, *, job_id: str = "") -> SqueueJob | None:
 
 
 class SlurmClient:
-    """Thin Slurm command wrapper delegating execution to ``KubeClient.exec``."""
+    """Thin Slurm command wrapper delegating execution to `KubeClient.exec`."""
 
     def __init__(
         self,
@@ -126,15 +126,15 @@ class SlurmClient:
         gpu_worker_pod: str = "slurm-worker-slurmd-gpu-0",
         gpu_worker_container: str = "slurmd",
     ) -> None:
-        """Initialize a ``SlurmClient``.
+        """Initialize a `SlurmClient`.
 
         Args:
-            kube: ``KubeClient`` used to execute commands inside Slurm pods.
+            kube: `KubeClient` used to execute commands inside Slurm pods.
             namespace: Kubernetes namespace hosting the Slurm control plane and workers.
-            controller_pod: Pod name hosting ``slurmctld``.
-            controller_container: Container name inside ``controller_pod``.
-            gpu_worker_pod: Pod name hosting the GPU ``slurmd`` worker.
-            gpu_worker_container: Container name inside ``gpu_worker_pod``.
+            controller_pod: Pod name hosting `slurmctld`.
+            controller_container: Container name inside `controller_pod`.
+            gpu_worker_pod: Pod name hosting the GPU `slurmd` worker.
+            gpu_worker_container: Container name inside `gpu_worker_pod`.
         """
         self._kube = kube
         self._namespace = namespace
@@ -178,13 +178,13 @@ class SlurmClient:
         return proc.stdout.strip()
 
     def partition_status(self, partition: str = "batch-gpu") -> str:
-        """Query raw ``sinfo`` status output for a Slurm partition.
+        """Query raw `sinfo` status output for a Slurm partition.
 
         Args:
             partition: Slurm partition name.
 
         Returns:
-            Stripped stdout from ``sinfo -h -p <partition>``.
+            Stripped stdout from `sinfo -h -p <partition>`.
         """
         return self._exec_controller(["sinfo", "-h", "-p", partition], check=False)
 
@@ -195,7 +195,7 @@ class SlurmClient:
             partition: Slurm partition name.
 
         Returns:
-            List of parsed ``SinfoNode`` entries.
+            List of parsed `SinfoNode` entries.
         """
         out = self._exec_controller(["sinfo", "-h", "-p", partition, "-o", "%N|%G"], check=False)
         return parse_sinfo_nodes(out)
@@ -209,20 +209,20 @@ class SlurmClient:
         time_limit: str = "00:02:00",
         output: str = "/dev/null",
     ) -> str:
-        """Submit an inline shell command via ``sbatch --wrap``.
+        """Submit an inline shell command via `sbatch --wrap`.
 
         Args:
             script: Shell command string executed by the job.
             partition: Target Slurm partition name.
-            gres: Generic resource request (e.g., ``'gpu:1'``).
+            gres: Generic resource request (e.g., `'gpu:1'`).
             time_limit: Wall-clock time limit in Slurm format.
             output: Path for combined job stdout/stderr.
 
         Returns:
-            Parsable job identifier returned by ``sbatch --parsable``.
+            Parsable job identifier returned by `sbatch --parsable`.
 
         Raises:
-            RuntimeError: If ``sbatch`` exits non-zero.
+            RuntimeError: If `sbatch` exits non-zero.
         """
         cmd = [
             "sbatch",
@@ -236,13 +236,13 @@ class SlurmClient:
         return self._exec_controller(cmd, check=True)
 
     def squeue_job(self, job_id: str) -> SqueueJob | None:
-        """Fetch current ``squeue`` state and reason for a single job.
+        """Fetch current `squeue` state and reason for a single job.
 
         Args:
             job_id: Slurm job identifier.
 
         Returns:
-            Parsed ``SqueueJob``, or None if the job is no longer in ``squeue``.
+            Parsed `SqueueJob`, or None if the job is no longer in `squeue`.
         """
         out = self._exec_controller(
             ["squeue", "-h", "-j", job_id, "-o", "%T|%R"],
@@ -251,13 +251,13 @@ class SlurmClient:
         return parse_squeue_job(out, job_id=job_id)
 
     def sacct_state(self, job_id: str) -> str:
-        """Fetch the first reported accounting state for a job from ``sacct``.
+        """Fetch the first reported accounting state for a job from `sacct`.
 
         Args:
             job_id: Slurm job identifier.
 
         Returns:
-            Primary state token (e.g., ``'COMPLETED'``), or empty string if absent.
+            Primary state token (e.g., `'COMPLETED'`), or empty string if absent.
         """
         out = self._exec_controller(
             ["sacct", "-j", job_id, "--format=State", "--noheader", "-P"],
@@ -304,7 +304,7 @@ class SlurmClient:
         poll_sec: float = 2.0,
         timeout_sec: float = 60.0,
     ) -> SqueueJob | None:
-        """Poll ``squeue`` until a job enters one of ``target_states`` or times out.
+        """Poll `squeue` until a job enters one of `target_states` or times out.
 
         Args:
             job_id: Slurm job identifier to monitor.
@@ -313,7 +313,7 @@ class SlurmClient:
             timeout_sec: Maximum wait duration in seconds.
 
         Returns:
-            Last observed ``SqueueJob`` matching a target state (or final poll result
+            Last observed `SqueueJob` matching a target state (or final poll result
             on timeout), or None if no observation was recorded.
         """
         deadline = time.monotonic() + timeout_sec
@@ -332,7 +332,7 @@ class SlurmClient:
         poll_sec: float = 3.0,
         timeout_sec: float = 45.0,
     ) -> str:
-        """Poll ``sacct`` until a job reaches a terminal accounting state.
+        """Poll `sacct` until a job reaches a terminal accounting state.
 
         Args:
             job_id: Slurm job identifier to monitor.
@@ -340,8 +340,8 @@ class SlurmClient:
             timeout_sec: Maximum wait duration in seconds.
 
         Returns:
-            Terminal state string (``COMPLETED``, ``FAILED``, ``CANCELLED``,
-            ``TIMEOUT``, or ``OUT_OF_MEMORY``), or the last observed state on timeout.
+            Terminal state string (`COMPLETED`, `FAILED`, `CANCELLED`,
+            `TIMEOUT`, or `OUT_OF_MEMORY`), or the last observed state on timeout.
         """
         terminal = {"COMPLETED", "FAILED", "CANCELLED", "TIMEOUT", "OUT_OF_MEMORY"}
         deadline = time.monotonic() + timeout_sec

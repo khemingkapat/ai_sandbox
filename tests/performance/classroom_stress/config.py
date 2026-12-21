@@ -67,7 +67,7 @@ def utc_now_iso() -> str:
     """Return the current UTC timestamp formatted as an ISO-8601 string.
 
     Returns:
-        UTC timestamp string in ``YYYY-MM-DDTHH:MM:SSZ`` format.
+        UTC timestamp string in `YYYY-MM-DDTHH:MM:SSZ` format.
     """
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
@@ -77,10 +77,10 @@ def percentile(values: list[float], pct: float) -> float | None:
 
     Args:
         values: Sample values to summarize.
-        pct: Desired percentile in the range ``[0, 100]``.
+        pct: Desired percentile in the range `[0, 100]`.
 
     Returns:
-        Rounded percentile value, or ``None`` if ``values`` is empty.
+        Rounded percentile value, or `None` if `values` is empty.
     """
     if not values:
         return None
@@ -100,7 +100,7 @@ def find_free_port() -> int:
     """Allocate an ephemeral unused TCP port on the loopback interface.
 
     Returns:
-        Available TCP port number on ``127.0.0.1``.
+        Available TCP port number on `127.0.0.1`.
     """
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
         sock.bind(("127.0.0.1", 0))
@@ -112,24 +112,24 @@ class HarnessConfig:
     """Runtime configuration for a classroom step-load stress-test run.
 
     Attributes:
-        steps: Ordered list of concurrency levels (student count ``N``) to execute.
+        steps: Ordered list of concurrency levels (student count `N`) to execute.
         hold_sec: Duration in seconds to hold each step under steady load.
-        lab: Relative ``.ipynb`` path under ``/mnt/storage/labs``, or empty to auto-discover.
+        lab: Relative `.ipynb` path under `/mnt/storage/labs`, or empty to auto-discover.
         kubeconfig: Path to the Kubernetes kubeconfig file.
-        ssh_key: Path to the SSH private key used for node ``/proc`` telemetry.
+        ssh_key: Path to the SSH private key used for node `/proc` telemetry.
         ssh_user: SSH username for cluster nodes.
         portal_url: Optional direct Portal HTTP/HTTPS URL bypassing auto port-forwarding.
-        skip_vllm: When ``True``, skip L40 vLLM inference probes.
-        dry_run: When ``True``, validate arguments and emit a preview report offline.
+        skip_vllm: When `True`, skip L40 vLLM inference probes.
+        dry_run: When `True`, validate arguments and emit a preview report offline.
         output_json: Optional file path for writing the JSON report.
         output_md: Optional file path for writing the Markdown summary table.
-        slurm_cpu_jobs: ``batch-cpu`` array tasks per step (``0`` scales with ``N``).
+        slurm_cpu_jobs: `batch-cpu` array tasks per step (`0` scales with `N`).
         slurm_drain_timeout_sec: Seconds to wait for Slurm batch jobs to drain per step.
-        vllm_model: Model ID for vLLM probes (empty string triggers ``/v1/models`` lookup).
+        vllm_model: Model ID for vLLM probes (empty string triggers `/v1/models` lookup).
         vllm_max_tokens: Maximum tokens requested per vLLM probe.
-        vllm_profile: Prompt profile name (``"smoke"`` or ``"realistic"``).
+        vllm_profile: Prompt profile name (`"smoke"` or `"realistic"`).
         telemetry_interval_sec: Sampling interval in seconds for background telemetry.
-        mem_avail_abort_pct: Abort threshold for node ``MemAvailable`` percentage.
+        mem_avail_abort_pct: Abort threshold for node `MemAvailable` percentage.
         pod_fail_abort_pct: Abort threshold for interactive pod failure percentage.
     """
     steps: list[int]

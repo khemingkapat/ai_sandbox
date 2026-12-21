@@ -20,7 +20,7 @@ from .config import (
 
 
 def discover_lab(portal_host: str, portal_port: int, jwt_secret: bytes) -> str:
-    """Discover the first available lab notebook via ``GET /api/labs``.
+    """Discover the first available lab notebook via `GET /api/labs`.
 
     Args:
         portal_host: Hostname or IP address serving the Portal HTTP API.
@@ -28,7 +28,7 @@ def discover_lab(portal_host: str, portal_port: int, jwt_secret: bytes) -> str:
         jwt_secret: Shared HS256 signing secret used to mint a probe JWT.
 
     Returns:
-        Relative path of the first discovered lab, or ``DEFAULT_FALLBACK_LAB``
+        Relative path of the first discovered lab, or `DEFAULT_FALLBACK_LAB`
         if discovery fails or returns no labs.
     """
     token = make_unified_student_jwt(f"{STRESS_USER_PREFIX}00", jwt_secret)

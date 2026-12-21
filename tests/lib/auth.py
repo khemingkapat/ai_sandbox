@@ -33,17 +33,17 @@ def mint_hs256_jwt(
     """Mint a compact HS256 JWT matching Unified JWT v1.2.0 claims.
 
     Args:
-        sub: Subject identifier (e.g., ``user1``).
-        role: RBAC role claim (e.g., ``student``, ``instructor``, ``admin``).
+        sub: Subject identifier (e.g., `user1`).
+        role: RBAC role claim (e.g., `student`, `instructor`, `admin`).
         secret: Shared HMAC-SHA256 signing secret.
         iss: Token issuer claim.
         aud: Target audience claim.
-        ttl_sec: Token lifetime in seconds from ``now``.
+        ttl_sec: Token lifetime in seconds from `now`.
         now: Optional Unix timestamp for deterministic testing.
         extra_claims: Additional custom claims merged into the payload.
 
     Returns:
-        Compact three-segment JWT string (``header.payload.signature``).
+        Compact three-segment JWT string (`header.payload.signature`).
     """
     issued_at = int(time.time()) if now is None else now
     header = {"alg": "HS256", "typ": "JWT"}
@@ -75,7 +75,7 @@ def decode_jwt_payload(token: str) -> dict[str, Any]:
         Parsed JSON payload dictionary.
 
     Raises:
-        ValueError: If ``token`` does not contain exactly three segments.
+        ValueError: If `token` does not contain exactly three segments.
     """
     parts = token.split(".")
     if len(parts) != 3:

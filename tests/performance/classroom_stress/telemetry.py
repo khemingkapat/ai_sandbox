@@ -12,19 +12,20 @@ from .config import utc_now_iso
 
 
 class TelemetrySampler:
-    """Background sampler collecting:
+    """Background node telemetry sampler for K8s metrics and Linux `/proc` stats.
 
-    1. kubectl top nodes (workingSet) + node Ready state
-    2. SSH /proc/meminfo (MemTotal, MemAvailable, MemAvailable%) + /proc/stat (iowait%)
+    Collects:
+    1. `kubectl top nodes` (workingSet) + node Ready state.
+    2. SSH `/proc/meminfo` (MemTotal, MemAvailable, MemAvailable%) + `/proc/stat` (iowait%).
     Never triggers false RAM aborts on Linux buff/cache.
 
     Attributes:
-        cluster: Cluster client used for ``kubectl`` and SSH telemetry queries.
+        cluster: Cluster client used for `kubectl` and SSH telemetry queries.
         nodes: Mapping of cluster node name to IP address.
         interval_sec: Polling interval in seconds between samples.
-        mem_avail_abort_pct: Guardrail threshold for node ``MemAvailable`` percentage.
+        mem_avail_abort_pct: Guardrail threshold for node `MemAvailable` percentage.
         samples: Accumulated list of collected telemetry sample dictionaries.
-        guardrail_breach: First guardrail breach reason observed, or ``None``.
+        guardrail_breach: First guardrail breach reason observed, or `None`.
     """
 
     def __init__(
@@ -37,10 +38,10 @@ class TelemetrySampler:
         """Initialize the background telemetry sampler.
 
         Args:
-            cluster: Cluster client used to run ``kubectl`` and SSH probes.
-            nodes: Mapping of node name to IP address for SSH ``/proc`` polling.
+            cluster: Cluster client used to run `kubectl` and SSH probes.
+            nodes: Mapping of node name to IP address for SSH `/proc` polling.
             interval_sec: Sampling interval in seconds.
-            mem_avail_abort_pct: Abort threshold for node ``MemAvailable`` percentage.
+            mem_avail_abort_pct: Abort threshold for node `MemAvailable` percentage.
         """
         self.cluster = cluster
         self.nodes = nodes
@@ -110,14 +111,14 @@ class TelemetrySampler:
         }
 
     def sample_once(self) -> dict[str, Any]:
-        """Collect a single telemetry snapshot across Kubernetes and SSH ``/proc``.
+        """Collect a single telemetry snapshot across Kubernetes and SSH `/proc`.
 
-        Evaluates node readiness and ``MemAvailable%`` guardrails and records the
-        first observed breach on ``self.guardrail_breach``.
+        Evaluates node readiness and `MemAvailable%` guardrails and records the
+        first observed breach on `self.guardrail_breach`.
 
         Returns:
             Telemetry sample dictionary containing timestamp, node readiness,
-            ``kubectl top`` metrics, per-node ``/proc`` stats, and any breach string.
+            `kubectl top` metrics, per-node `/proc` stats, and any breach string.
         """
         ts = utc_now_iso()
         node_ready = self.cluster.get_nodes_status()
@@ -184,14 +185,14 @@ class TelemetrySampler:
             self._thread = None
 
     def summarize_window(self, start_idx: int) -> dict[str, Any]:
-        """Summarize telemetry samples collected from ``start_idx`` onward.
+        """Summarize telemetry samples collected from `start_idx` onward.
 
         Args:
-            start_idx: Starting index into ``self.samples`` for the current step window.
+            start_idx: Starting index into `self.samples` for the current step window.
 
         Returns:
-            Dictionary with sample count, per-node minimum ``MemAvailable%``,
-            per-node maximum ``iowait%``, last ``kubectl top`` snapshot, and any
+            Dictionary with sample count, per-node minimum `MemAvailable%`,
+            per-node maximum `iowait%`, last `kubectl top` snapshot, and any
             guardrail breach string. Returns an empty dictionary if no samples exist.
         """
         with self._lock:

@@ -16,7 +16,11 @@ from tests.lib.kube import KubeClient
 
 @pytest.fixture(scope="session")
 def repo_root() -> Path:
-    """Return the absolute path to the repository root directory."""
+    """Provide the absolute repository root directory.
+
+    Returns:
+        Absolute `Path` to the repository root.
+    """
     return Path(__file__).resolve().parent.parent
 
 
@@ -28,20 +32,20 @@ def cluster_cfg(repo_root: Path) -> ClusterConfig:
         repo_root: Repository root fixture.
 
     Returns:
-        Populated ``ClusterConfig`` for the current test session.
+        Populated `ClusterConfig` for the current test session.
     """
     return ClusterConfig.from_env(repo_root=repo_root)
 
 
 @pytest.fixture(scope="session")
 def kube(cluster_cfg: ClusterConfig) -> KubeClient:
-    """Provide a reachable ``KubeClient`` or skip live tests cleanly.
+    """Provide a reachable `KubeClient` or skip live tests cleanly.
 
     Args:
-        cluster_cfg: Session cluster configuration containing optional ``kubeconfig``.
+        cluster_cfg: Session cluster configuration containing optional `kubeconfig`.
 
     Returns:
-        Initialized ``KubeClient`` connected to the target cluster.
+        Initialized `KubeClient` connected to the target cluster.
     """
     client = KubeClient(kubeconfig=cluster_cfg.kubeconfig)
     if not client.is_reachable():
@@ -57,7 +61,7 @@ def portal_base_url(cluster_cfg: ClusterConfig, kube: KubeClient) -> Iterator[st
 
     Args:
         cluster_cfg: Session cluster configuration.
-        kube: Reachable ``KubeClient`` used when ``PORTAL_URL`` is unset.
+        kube: Reachable `KubeClient` used when `PORTAL_URL` is unset.
 
     Yields:
         Portal HTTP base URL without a trailing slash.
@@ -71,14 +75,14 @@ def portal_base_url(cluster_cfg: ClusterConfig, kube: KubeClient) -> Iterator[st
 
 @pytest.fixture
 def portal_http(portal_base_url: str, cluster_cfg: ClusterConfig) -> Iterator[httpx.Client]:
-    """Yield a per-test ``httpx.Client`` configured for the Portal API.
+    """Yield a per-test `httpx.Client` configured for the Portal API.
 
     Args:
-        portal_base_url: Base URL from ``portal_base_url`` fixture.
-        cluster_cfg: Session cluster configuration (supplies ``tls_verify``).
+        portal_base_url: Base URL from `portal_base_url` fixture.
+        cluster_cfg: Session cluster configuration (supplies `tls_verify`).
 
     Yields:
-        Open ``httpx.Client`` with redirects disabled and a 15s default timeout.
+        Open `httpx.Client` with redirects disabled and a 15s default timeout.
     """
     with httpx.Client(
         base_url=portal_base_url,
@@ -94,10 +98,10 @@ def jwt_factory(cluster_cfg: ClusterConfig) -> Callable[..., str]:
     """Return a factory function that mints HS256 dev/test JWTs.
 
     Args:
-        cluster_cfg: Session cluster configuration supplying ``jwt_secret``.
+        cluster_cfg: Session cluster configuration supplying `jwt_secret`.
 
     Returns:
-        Callable accepting ``(sub, role='student', ttl_sec=600)`` and returning a JWT.
+        Callable accepting `(sub, role='student', ttl_sec=600)` and returning a JWT.
     """
     def _mint(sub: str, role: str = "student", ttl_sec: int = 600) -> str:
         return mint_hs256_jwt(sub, role, cluster_cfg.jwt_secret, ttl_sec=ttl_sec)
@@ -110,8 +114,8 @@ def session_cleanup(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[li
     """Collect spawned workload session IDs and guarantee K8s teardown on exit.
 
     Args:
-        kube: Reachable ``KubeClient`` used to delete session resources.
-        cluster_cfg: Session cluster configuration supplying ``workload_ns``.
+        kube: Reachable `KubeClient` used to delete session resources.
+        cluster_cfg: Session cluster configuration supplying `workload_ns`.
 
     Yields:
         Mutable list where tests append session IDs immediately after creation.

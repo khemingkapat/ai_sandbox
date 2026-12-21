@@ -37,14 +37,14 @@ class FakeClusterClient:
     """Minimal mock ClusterClient dispatching responses by command content.
 
     Attributes:
-        calls: Recorded ``kubectl`` argument lists from every invocation.
+        calls: Recorded `kubectl` argument lists from every invocation.
     """
 
     def __init__(self, handler: Callable[[list[str]], subprocess.CompletedProcess[str]]) -> None:
         """Initialize the fake client with a response handler callback.
 
         Args:
-            handler: Callable mapping a ``kubectl`` argv list to a ``CompletedProcess``.
+            handler: Callable mapping a `kubectl` argv list to a `CompletedProcess`.
         """
         self._handler = handler
         self.calls: list[list[str]] = []
@@ -52,15 +52,15 @@ class FakeClusterClient:
     def kubectl(
         self, args: list[str], timeout: int = 30, check: bool = False
     ) -> subprocess.CompletedProcess[str]:
-        """Record the ``kubectl`` call and delegate execution to the handler.
+        """Record the `kubectl` call and delegate execution to the handler.
 
         Args:
-            args: Arguments passed to ``kubectl``.
+            args: Arguments passed to `kubectl`.
             timeout: Optional timeout in seconds (ignored by the fake).
             check: Optional exit-code check flag (ignored by the fake).
 
         Returns:
-            ``CompletedProcess`` returned by the configured handler.
+            `CompletedProcess` returned by the configured handler.
         """
         self.calls.append(args)
         return self._handler(args)

@@ -49,19 +49,19 @@ class ClusterClient:
     def kubectl(
         self, args: list[str], timeout: int = 30, check: bool = False
     ) -> subprocess.CompletedProcess[str]:
-        """Execute a ``kubectl`` command using the configured kubeconfig environment.
+        """Execute a `kubectl` command using the configured kubeconfig environment.
 
         Args:
-            args: Arguments appended after ``kubectl``.
+            args: Arguments appended after `kubectl`.
             timeout: Command timeout in seconds.
-            check: If ``True``, raise ``CalledProcessError`` on non-zero exit status.
+            check: If `True`, raise `CalledProcessError` on non-zero exit status.
 
         Returns:
             Completed subprocess result with captured text stdout and stderr.
 
         Raises:
-            subprocess.CalledProcessError: If ``check`` is ``True`` and kubectl fails.
-            subprocess.TimeoutExpired: If the command exceeds ``timeout`` seconds.
+            subprocess.CalledProcessError: If `check` is `True` and kubectl fails.
+            subprocess.TimeoutExpired: If the command exceeds `timeout` seconds.
         """
         cmd = ["kubectl", *args]
         return subprocess.run(
@@ -110,11 +110,11 @@ class ClusterClient:
         )
 
     def fetch_university_jwt_secret(self) -> bytes:
-        """Read ``UNIVERSITY_JWT_SECRET`` from ``deploy/hpc-portal`` in namespace ``slurm``.
+        """Read `UNIVERSITY_JWT_SECRET` from `deploy/hpc-portal` in namespace `slurm`.
 
         Returns:
             UTF-8 encoded secret bytes, falling back to
-            ``DEFAULT_UNIVERSITY_JWT_SECRET`` if the env var is absent or unreadable.
+            `DEFAULT_UNIVERSITY_JWT_SECRET` if the env var is absent or unreadable.
         """
         jsonpath = (
             'jsonpath={.spec.template.spec.containers[0].env'
@@ -130,10 +130,10 @@ class ClusterClient:
         return val.encode("utf-8")
 
     def fetch_vllm_jwt_secret(self) -> bytes | None:
-        """Read and base64-decode ``jwt.key`` from Secret ``slurm-auth-jwt``.
+        """Read and base64-decode `jwt.key` from Secret `slurm-auth-jwt`.
 
         Returns:
-            Decoded JWT signing key bytes, or ``None`` if unavailable or invalid.
+            Decoded JWT signing key bytes, or `None` if unavailable or invalid.
         """
         res = self.kubectl(
             [
@@ -155,10 +155,10 @@ class ClusterClient:
             return None
 
     def get_nodes_status(self) -> dict[str, str]:
-        """Query Kubernetes node readiness via ``kubectl get nodes -o json``.
+        """Query Kubernetes node readiness via `kubectl get nodes -o json`.
 
         Returns:
-            Mapping of node name to ``"Ready"``, ``"NotReady"``, or ``"Unknown"``.
+            Mapping of node name to `"Ready"`, `"NotReady"`, or `"Unknown"`.
             Returns an empty dictionary if the query or JSON decode fails.
         """
         res = self.kubectl(["get", "nodes", "-o", "json"], timeout=15)
@@ -181,11 +181,11 @@ class ClusterClient:
         return out
 
     def get_kubectl_top_nodes(self) -> dict[str, dict[str, str]]:
-        """Query current CPU and memory working-set usage via ``kubectl top nodes``.
+        """Query current CPU and memory working-set usage via `kubectl top nodes`.
 
         Returns:
-            Mapping of node name to ``cpu_cores``, ``cpu_pct``, ``mem_working_set``,
-            and ``mem_pct`` strings. Returns an empty dictionary on failure.
+            Mapping of node name to `cpu_cores`, `cpu_pct`, `mem_working_set`,
+            and `mem_pct` strings. Returns an empty dictionary on failure.
         """
         res = self.kubectl(["top", "nodes", "--no-headers"], timeout=15)
         if res.returncode != 0:
@@ -223,15 +223,15 @@ class PortForwardManager:
         self._procs: list[subprocess.Popen[str]] = []
 
     def start(self, namespace: str, resource: str, remote_port: int) -> int:
-        """Start a loopback ``kubectl port-forward`` and wait until it accepts TCP.
+        """Start a loopback `kubectl port-forward` and wait until it accepts TCP.
 
         Args:
             namespace: Kubernetes namespace owning the target resource.
-            resource: Target resource reference (for example, ``"svc/portal"``).
+            resource: Target resource reference (for example, `"svc/portal"`).
             remote_port: Port number on the target Kubernetes resource.
 
         Returns:
-            Local TCP port bound on ``127.0.0.1``.
+            Local TCP port bound on `127.0.0.1`.
 
         Raises:
             RuntimeError: If the subprocess exits early or fails to listen within 15s.
@@ -355,7 +355,7 @@ class CleanupReaper:
         """Delete stress workload pods, services, ingresses, Traefik files, jobs, and scratch data.
 
         Args:
-            stop_port_forwards: When ``True``, skips waiting for pod termination and
+            stop_port_forwards: When `True`, skips waiting for pod termination and
                 stops all managed port-forward subprocesses at the end.
 
         Returns:

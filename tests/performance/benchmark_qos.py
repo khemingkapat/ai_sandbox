@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 # ruff: noqa: E501
-"""
-AI Sandbox: Central vLLM Inference Authentication & QoS Benchmark Suite
-Targets: Architecture Decision ARCH-DECISION-M3-VLLM-QOS (Phase 3)
-Measures: TTFT, TPOT, Prefix Caching Hit Speedup, Per-User Rate Limiting, and In-Flight Gating
+"""Central vLLM inference authentication and QoS benchmark suite.
+
+Measures TTFT, TPOT, prefix caching speedup, per-user rate limiting,
+and in-flight concurrency gating against the inference gateway.
 """
 
 import argparse
@@ -28,6 +28,11 @@ NC = "\033[0m"
 
 
 def fetch_cluster_jwt_secret() -> bytes:
+    """Fetch and base64-decode `jwt.key` from `secret/slurm-auth-jwt`.
+
+    Returns:
+        Raw HMAC signing secret bytes from the `slurm` namespace.
+    """
     cmd = [
         "kubectl",
         "get",
@@ -45,6 +50,18 @@ def fetch_cluster_jwt_secret() -> bytes:
 def make_jwt(
     sub: str, secret: bytes, aud: str = "vllm-api", exp_delta: int = 86400, tampered: bool = False
 ) -> str:
+    """Mint an HS256 JWT for QoS gateway benchmarking.
+
+    Args:
+        sub: Subject identifier (e.g., `student_test`).
+        secret: Raw HMAC-SHA256 signing key bytes.
+        aud: Target JWT audience claim.
+        exp_delta: Lifetime offset in seconds from current Unix time.
+        tampered: If True, corrupt the signature segment for negative tests.
+
+    Returns:
+        Compact three-segment HS256 JWT string.
+    """
     header = {"alg": "HS256", "typ": "JWT"}
     payload = {
         "sub": sub,
@@ -66,7 +83,25 @@ def make_jwt(
 
 
 class BenchmarkSuite:
+    """End-to-end QoS and auth benchmark runner against the inference gateway.
+
+    Attributes:
+        host: Target gateway hostname or IP.
+        port: Target HTTPS port.
+        secret: Raw HMAC-SHA256 signing secret bytes.
+        model: Served model identifier queried in benchmark requests.
+        ssl_ctx: Unverified SSL context for self-signed cluster endpoints.
+    """
+
     def __init__(self, host: str, port: int, secret: bytes, model: str):
+        """Initialize the benchmark suite connection settings.
+
+        Args:
+            host: Target gateway hostname or IP.
+            port: Target HTTPS port.
+            secret: Raw HMAC-SHA256 signing secret bytes.
+            model: Served model identifier.
+        """
         self.host = host
         self.port = port
         self.secret = secret
@@ -81,6 +116,18 @@ class BenchmarkSuite:
         data: dict[str, Any] | None = None,
         stream: bool = False,
     ) -> tuple[int, dict[str, Any], float, list[dict[str, Any]], float | None]:
+        """Send an HTTPS request to the gateway and measure latency and TTFT.
+
+        Args:
+            endpoint: Relative HTTP path (e.g., `/v1/chat/completions`).
+            method: HTTP verb (`GET`, `POST`, etc.).
+            headers: Optional extra HTTP request headers.
+            data: Optional JSON-serializable request payload.
+            stream: Whether to parse Server-Sent Events and measure TTFT.
+
+        Returns:
+            Tuple of `(status_code, json_body, total_latency_ms, sse_events, ttft_ms)`.
+        """
         req_headers = {"User-Agent": "AISandbox-Benchmark/1.0"}
         if headers:
             req_headers.update(headers)
@@ -141,6 +188,11 @@ class BenchmarkSuite:
             return 0, {"error": str(e)}, (t_end - t_start) * 1000, [], None
 
     def run_security_tests(self) -> bool:
+        """Verify gateway auth rejection, valid JWT acceptance, and header stripping.
+
+        Returns:
+            True if all authentication and gateway security checks pass.
+        """
         print(f"\n{BOLD}{CYAN}--- [Test 1/5] Authentication & Gateway Security Validation ---{NC}")
         all_passed = True
 
@@ -222,6 +274,11 @@ class BenchmarkSuite:
         return all_passed
 
     def run_ratelimit_and_antistarvation(self) -> bool:
+        """Verify per-user rate limiting and anti-starvation isolation.
+
+        Returns:
+            True if burst traffic is throttled without blocking another user.
+        """
         print(
             f"\n{BOLD}{CYAN}--- [Test 2/5] Per-User Rate Limiting & Anti-Starvation Isolation ---{NC}"
         )
@@ -270,6 +327,14 @@ class BenchmarkSuite:
             return False
 
     def run_qos_streaming_profile(self, n_samples: int = 10) -> dict[str, Any]:
+        """Measure streaming TTFT, TPOT, and token throughput over `n_samples` runs.
+
+        Args:
+            n_samples: Number of streaming chat completion samples to collect.
+
+        Returns:
+            Dictionary summarizing collected TTFT, TPOT, and throughput metrics.
+        """
         print(
             f"\n{BOLD}{CYAN}--- [Test 3/5] Empirical QoS Latency & Throughput Profiling (TTFT & TPOT) ---{NC}"
         )
@@ -356,6 +421,11 @@ class BenchmarkSuite:
         }
 
     def run_prefix_caching_test(self) -> bool:
+        """Verify cold vs. warm TTFT speedup from KV prefix caching.
+
+        Returns:
+            True if warm prefix-cached request succeeds within latency bounds.
+        """
         print(f"\n{BOLD}{CYAN}--- [Test 4/5] KV Cache Prefix Caching Acceleration ---{NC}")
         token = make_jwt("student_prefix_test", self.secret)
         system_prefix = (
@@ -432,6 +502,14 @@ class BenchmarkSuite:
             return False
 
     def run_concurrency_test(self, concurrency: int = 15) -> bool:
+        """Exercise parallel streaming requests to test in-flight concurrency gating.
+
+        Args:
+            concurrency: Number of simultaneous student streams to launch.
+
+        Returns:
+            True once the concurrent batch finishes and reports results.
+        """
         print(
             f"\n{BOLD}{CYAN}--- [Test 5/5] In-Flight Concurrency Gating ({concurrency} Parallel Streams) ---{NC}"
         )
@@ -483,6 +561,7 @@ class BenchmarkSuite:
 
 
 def main():
+    """Parse CLI arguments and execute the QoS benchmark suite."""
     parser = argparse.ArgumentParser(description="AI Sandbox Central LLM Auth & QoS Benchmark")
     parser.add_argument("--host", default="127.0.0.1", help="Gateway host")
     parser.add_argument("--port", type=int, default=8443, help="Gateway HTTPS port")
