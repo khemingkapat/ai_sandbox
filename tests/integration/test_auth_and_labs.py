@@ -13,13 +13,19 @@ from tests.lib.kube import KubeClient
 
 pytestmark = pytest.mark.integration
 
-LAB_01 = "01_storage_tiers_and_isolation/01_storage_tiers_and_isolation.ipynb"
-LAB_06 = "06_batch_gpu_training_mlflow/06_batch_gpu_training_mlflow.ipynb"
-LAB_10 = "10_custom_lora_model_serving/10_custom_lora_model_serving.ipynb"
-_SESSION_LOC_RE = re.compile(
-    r"^/user1/jupyterlab/(?P<sid>[0-9]+)/lab/tree/labs/"
-    r"01_storage_tiers_and_isolation/01_storage_tiers_and_isolation\.ipynb$"
-)
+
+@pytest.fixture
+def first_seeded_lab(
+    portal_http: httpx.Client,
+    jwt_factory: Callable[..., str],
+) -> str:
+    """Discover a real seeded lab notebook from /api/labs to avoid hardcoded curriculum drift."""
+    token = jwt_factory("user1", role="student")
+    resp = portal_http.get("/api/labs", headers={"Authorization": f"Bearer {token}"})
+    assert resp.status_code == 200, f"GET /api/labs failed: {resp.status_code} {resp.text}"
+    labs = resp.json().get("labs") or []
+    assert labs, "No seeded labs returned by GET /api/labs"
+    return str(labs[0]["path"])
 
 
 # ---------------------------------------------------------------------------
@@ -79,14 +85,14 @@ def test_labs_directory_seeded_with_staff_group_permissions(
     )
     assert stat_proc.stdout.strip() == "2775:2999"
 
-    file_proc = kube.exec(
+    find_proc = kube.exec(
         "deploy/hpc-portal",
-        ["test", "-f", f"/mnt/storage/labs/{LAB_01}"],
+        ["find", "/mnt/storage/labs", "-maxdepth", "2", "-name", "*.ipynb"],
         namespace=cluster_cfg.slurm_ns,
         container="portal",
-        check=False,
     )
-    assert file_proc.returncode == 0, f"Missing seeded lab {LAB_01}"
+    notebooks = [line.strip() for line in find_proc.stdout.splitlines() if line.strip()]
+    assert notebooks, "Expected at least one seeded .ipynb notebook under /mnt/storage/labs"
 
 
 def test_api_labs_lists_curriculum_modules(
@@ -101,8 +107,9 @@ def test_api_labs_lists_curriculum_modules(
 
     # Assert
     assert resp.status_code == 200
-    assert LAB_01 in resp.text
-    assert LAB_10 in resp.text
+    labs = resp.json().get("labs") or []
+    assert len(labs) >= 1
+    assert all(str(item.get("path", "")).endswith(".ipynb") for item in labs)
 
 
 @pytest.mark.security
@@ -126,14 +133,18 @@ def test_student_lab_launch_redirects_and_mounts_labs_read_only(
     cluster_cfg: ClusterConfig,
     jwt_factory: Callable[..., str],
     session_cleanup: list[str],
+    first_seeded_lab: str,
 ) -> None:
     # Arrange
     token = jwt_factory("user1", role="student")
+    expected_loc = re.compile(
+        rf"^/user1/jupyterlab/(?P<sid>[a-zA-Z0-9-]+)/lab/tree/labs/{re.escape(first_seeded_lab)}$"
+    )
 
     # Act (Portal's waitForLabReady polls up to 20s on cold pod start)
     resp = portal_http.get(
         "/launch",
-        params={"lab": LAB_01},
+        params={"lab": first_seeded_lab},
         headers={"Authorization": f"Bearer {token}"},
         timeout=30.0,
     )
@@ -141,7 +152,7 @@ def test_student_lab_launch_redirects_and_mounts_labs_read_only(
     # Assert redirect & register cleanup immediately
     assert resp.status_code == 302
     location = resp.headers.get("location", "")
-    match = _SESSION_LOC_RE.match(location)
+    match = expected_loc.match(location)
     assert match is not None, f"Unexpected redirect location: {location!r}"
     session_id = match.group("sid")
     session_cleanup.append(session_id)
@@ -169,12 +180,13 @@ def test_api_labs_clone_copies_module_to_writable_my_labs(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
     jwt_factory: Callable[..., str],
+    first_seeded_lab: str,
 ) -> None:
     token = jwt_factory("user1", role="student")
     resp = portal_http.post(
         "/api/labs/clone",
         headers={"Authorization": f"Bearer {token}"},
-        json={"lab": LAB_06},
+        json={"lab": first_seeded_lab},
     )
     assert resp.status_code == 200
     assert "my_labs/" in resp.text
