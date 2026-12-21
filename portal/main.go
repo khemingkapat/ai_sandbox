@@ -140,9 +140,12 @@ func main() {
 	jwtVerifier := NewUnifiedJWTVerifier(authCfg)
 	globalAppServer = &AppServer{jwtVerifier: jwtVerifier}
 
+	portalMetrics := NewPortalMetrics(telemetryScraper)
+
 	e := echo.New()
 	e.Use(middleware.Logger())
 	e.Use(middleware.Recover())
+	e.Use(portalMetrics.Middleware())
 
 	tmplGlob := "templates/*.html"
 	if _, err := os.Stat("/mnt/storage/common/templates/index.html"); err == nil {
@@ -155,6 +158,7 @@ func main() {
 	}
 
 	e.GET("/healthz", handleHealthz)
+	e.GET("/metrics", portalMetrics.Handler())
 	e.GET("/api/v1/telemetry", telemetryScraper.HandleTelemetry)
 	e.GET("/api/v1/telemetry/incidents", telemetryScraper.HandleTelemetryIncidents)
 	e.GET("/swagger/*", echoSwagger.WrapHandler)

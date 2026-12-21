@@ -28,6 +28,10 @@ data:
     litellm_settings:
       drop_params: true
       set_verbose: false
+      callbacks: ["prometheus"]
+      # Explicitly unauthenticated for in-cluster Prometheus scraping only;
+      # protected by allow-litellm-portal-only + allow-monitoring-scrape NetworkPolicies.
+      require_auth_for_metrics_endpoint: false
 
     general_settings:
       master_key: os.environ/LITELLM_MASTER_KEY

@@ -193,9 +193,9 @@ controller:
     metadata: {}
     spec: {}
   metrics:
-    enabled: false
+    enabled: true
     serviceMonitor:
-      enabled: false
+      enabled: true
       annotations: {}
       labels: {}
       interval: 30s

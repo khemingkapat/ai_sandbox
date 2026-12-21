@@ -1,0 +1,79 @@
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm-fast
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - services
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-fast
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: vllm-smart
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - services
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vllm-smart
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: litellm
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - services
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: litellm
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: portal
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  namespaceSelector:
+    matchNames:
+      - slurm
+  selector:
+    matchLabels:
+      app: hpc-portal
+  endpoints:
+    - port: ui
+      path: /metrics
+      interval: 15s
+      scrapeTimeout: 10s

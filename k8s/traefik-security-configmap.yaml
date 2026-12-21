@@ -14,6 +14,15 @@ data:
 
     http:
       routers:
+        block-metrics:
+          entryPoints:
+            - web
+            - websecure
+          rule: "PathRegexp(`(?i)^/metrics(/|$)`)"
+          service: noop@internal
+          priority: 200
+          middlewares:
+            - deny-all
         vllm-api:
           entryPoints:
             - websecure
@@ -23,6 +32,12 @@ data:
           middlewares:
             - vllm-ratelimit
             - vllm-inflight
+        grafana:
+          entryPoints:
+            - websecure
+          rule: "PathPrefix(`/grafana`)"
+          service: grafana-backend
+          priority: 50
         mlflow:
           entryPoints:
             - web
@@ -70,7 +85,16 @@ data:
           loadBalancer:
             servers:
               - url: "http://qdrant.services.svc.cluster.local:6333"
+        grafana-backend:
+          loadBalancer:
+            servers:
+              - url: "http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local:80"
       middlewares:
+        deny-all:
+          ipAllowList:
+            sourceRange:
+              - "192.0.2.0/32"
+            rejectStatusCode: 403
         redirect-to-https:
           redirectScheme:
             scheme: https
