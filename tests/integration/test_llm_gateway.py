@@ -12,6 +12,7 @@ import base64
 import json
 import os
 import subprocess
+import time
 import uuid
 from collections.abc import Iterator
 from contextlib import suppress
@@ -396,7 +397,7 @@ def test_workload_cannot_reach_litellm_postgres(
         f"nc -zw3 litellm-postgres.{cluster_cfg.services_ns}.svc.cluster.local 5432 "
         "&& echo CONNECTED || echo BLOCKED_TCP"
     )
-    proc = kube.run(
+    kube.run(
         [
             "run",
             netpol_probe_pod,
@@ -404,18 +405,28 @@ def test_workload_cannot_reach_litellm_postgres(
             cluster_cfg.workload_ns,
             "--image=busybox:1.36",
             "--restart=Never",
-            "--rm",
-            "-i",
-            "--quiet",
             "--command",
             "--",
             "sh",
             "-c",
             cmd,
         ],
-        timeout=60.0,
+        timeout=30.0,
+    )
+    deadline = time.monotonic() + 60.0
+    phase = "Unknown"
+    while time.monotonic() < deadline:
+        pod = kube.get_json("pod", netpol_probe_pod, namespace=cluster_cfg.workload_ns)
+        phase = str((pod.get("status") or {}).get("phase") or "Unknown")
+        if phase in {"Succeeded", "Failed"}:
+            break
+        time.sleep(1.0)
+    assert phase == "Succeeded", f"NetworkPolicy probe pod ended in phase={phase!r}"
+    logs = kube.run(
+        ["logs", netpol_probe_pod, "-n", cluster_cfg.workload_ns],
+        timeout=15.0,
         check=False,
     )
-    output = f"{proc.stdout}\n{proc.stderr}"
+    output = f"{logs.stdout}\n{logs.stderr}"
     assert "CONNECTED" not in output, "NetworkPolicy leak: workload reached litellm-postgres:5432."
     assert "BLOCKED_TCP" in output, f"NetworkPolicy probe did not execute cleanly: {output.strip()}"
