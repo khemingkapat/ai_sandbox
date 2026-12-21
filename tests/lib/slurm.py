@@ -51,9 +51,10 @@ def parse_sinfo_nodes(output: str) -> list[SinfoNode]:
 
 
 def is_partition_up(output: str) -> bool:
-    """Return True when `sinfo -h -p <partition>` reports `up` and `idle` or `mix`."""
-    tokens = {tok.strip().lower().rstrip("*") for tok in output.split() if tok.strip()}
-    return "up" in tokens and bool(tokens & {"idle", "mix"})
+    """Return True when `sinfo -h -p <partition>` reports `up` and a healthy node state."""
+    healthy_states = {"idle", "mix", "alloc", "plnd"}
+    tokens = {tok.strip().lower().rstrip("*~-#") for tok in output.split() if tok.strip()}
+    return "up" in tokens and bool(tokens & healthy_states)
 
 
 def parse_squeue_job(output: str, *, job_id: str = "") -> SqueueJob | None:

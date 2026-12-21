@@ -150,6 +150,8 @@ def test_parse_sinfo_nodes_and_partition_state() -> None:
     ]
     assert is_partition_up("batch-gpu* up 1:00:00 1 idle slurmd-gpu-0") is True
     assert is_partition_up("batch-gpu up 1:00:00 1 mix slurmd-gpu-0") is True
+    assert is_partition_up("batch-gpu up 7-00:00:00 1 alloc slurmd-gpu-0") is True
+    assert is_partition_up("batch-gpu up 7-00:00:00 1 plnd slurmd-gpu-0") is True
     assert is_partition_up("batch-gpu up 1:00:00 1 drain slurmd-gpu-0") is False
     assert is_partition_up("batch-gpu down 1:00:00 1 idle slurmd-gpu-0") is False
     assert is_partition_up("") is False

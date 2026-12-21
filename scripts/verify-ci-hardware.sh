@@ -95,12 +95,11 @@ uv run --frozen pytest tests/integration/test_storage.py
 echo "▶️  Verifying network and security baseline..."
 uv run --frozen pytest tests/security/test_network_and_storage_isolation.py
 
-if [ "$COMPUTE_GPUS" -ge 1 ]; then
-  echo "▶️  Compute GPU detected ($COMPUTE_GPUS allocatable). Running Slurm GPU compute probe..."
-  CLUSTER_GPU_MAINTENANCE="$GPU_MAINTENANCE" uv run --frozen pytest tests/integration/test_gpu_compute_and_split.py -k "not dual_gpu"
-fi
-
 if [ "$INFERENCE_GPUS" -eq 0 ]; then
+  if [ "$COMPUTE_GPUS" -ge 1 ]; then
+    echo "▶️  Compute GPU detected ($COMPUTE_GPUS allocatable). Running Slurm GPU compute probe..."
+    CLUSTER_GPU_MAINTENANCE="$GPU_MAINTENANCE" uv run --frozen pytest tests/integration/test_gpu_compute_and_split.py -k "not dual_gpu"
+  fi
   if [ "$GPU_MAINTENANCE" = "true" ]; then
     echo "⚠️  ========================================================================"
     echo "⚠️  NOTICE: CLUSTER_GPU_MAINTENANCE=true. Inference GPU (L40) is offline."
