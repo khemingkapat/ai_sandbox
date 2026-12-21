@@ -39,6 +39,14 @@ SECRET_ENV_NAMES = {
 
 @pytest.fixture(scope="module")
 def vllm_docs(repo_root: Path) -> list[dict[str, Any]]:
+    """Load YAML documents from the dual-model vLLM deployment manifest.
+
+    Args:
+        repo_root: Root directory of the repository.
+
+    Returns:
+        Parsed YAML documents from `k8s/vllm-deployment.yaml`.
+    """
     manifest = repo_root / "k8s" / "vllm-deployment.yaml"
     assert manifest.is_file(), f"Missing manifest: {manifest}"
     return load_yaml_docs(manifest)
@@ -46,6 +54,14 @@ def vllm_docs(repo_root: Path) -> list[dict[str, Any]]:
 
 @pytest.fixture(scope="module")
 def vllm_deployments(vllm_docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Index vLLM Deployment manifests by metadata name.
+
+    Args:
+        vllm_docs: Parsed documents from `k8s/vllm-deployment.yaml`.
+
+    Returns:
+        Mapping of Deployment name to manifest dictionary.
+    """
     return {
         doc["metadata"]["name"]: doc
         for doc in vllm_docs
@@ -55,6 +71,14 @@ def vllm_deployments(vllm_docs: list[dict[str, Any]]) -> dict[str, dict[str, Any
 
 @pytest.fixture(scope="module")
 def vllm_services(vllm_docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Index vLLM Service manifests in the services namespace by metadata name.
+
+    Args:
+        vllm_docs: Parsed documents from `k8s/vllm-deployment.yaml`.
+
+    Returns:
+        Mapping of Service name to manifest dictionary.
+    """
     return {
         doc["metadata"]["name"]: doc
         for doc in vllm_docs
@@ -66,6 +90,7 @@ def vllm_services(vllm_docs: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
 def test_vllm_manifest_defines_exact_two_deployments_in_services_ns(
     vllm_deployments: dict[str, dict[str, Any]],
 ) -> None:
+    """Verify the vLLM manifest defines only vllm-fast and vllm-smart in services."""
     assert set(vllm_deployments.keys()) == set(EXPECTED_VLLM_DEPLOYMENTS)
     for name, dep in vllm_deployments.items():
         assert dep["metadata"].get("namespace") == "services", (
@@ -78,6 +103,7 @@ def test_vllm_deployment_scheduling_and_image_invariants(
     vllm_deployments: dict[str, dict[str, Any]],
     dep_name: str,
 ) -> None:
+    """Verify each vLLM Deployment pins the L40 node, image, strategy, and offline mode."""
     dep = vllm_deployments[dep_name]
     spec = dep["spec"]
     pod_spec = spec["template"]["spec"]
@@ -103,6 +129,7 @@ def test_vllm_deployment_mounts_hf_cache_ro_and_memory_shm(
     vllm_deployments: dict[str, dict[str, Any]],
     dep_name: str,
 ) -> None:
+    """Verify each vLLM Deployment mounts the HF cache read-only and sized memory shm."""
     pod_spec = vllm_deployments[dep_name]["spec"]["template"]["spec"]
     volumes = {v["name"]: v for v in (pod_spec.get("volumes") or [])}
     mounts = pod_spec["containers"][0].get("volumeMounts") or []
@@ -128,6 +155,7 @@ def test_vllm_deployment_mounts_hf_cache_ro_and_memory_shm(
 def test_vllm_fast_waits_for_vllm_smart_health_in_init_container(
     vllm_deployments: dict[str, dict[str, Any]],
 ) -> None:
+    """Verify vllm-fast waits for vllm-smart /health in an init container before starting."""
     pod_spec = vllm_deployments["vllm-fast"]["spec"]["template"]["spec"]
     init_containers = pod_spec.get("initContainers") or []
     target = "vllm-smart-service.services.svc.cluster.local:8001/health"
@@ -148,6 +176,7 @@ def test_vllm_fast_waits_for_vllm_smart_health_in_init_container(
 def test_vllm_combined_vram_and_host_memory_budgets(
     vllm_deployments: dict[str, dict[str, Any]],
 ) -> None:
+    """Verify combined vLLM GPU utilization and host memory stay within L40 node budgets."""
     total_gpu_util = Decimal("0")
     total_mem_req_gi = Decimal("0")
     total_mem_lim_gi = Decimal("0")
@@ -187,6 +216,7 @@ def test_vllm_services_expose_expected_ports_and_match_pod_labels(
     expected_port: int,
     target_dep: str,
 ) -> None:
+    """Verify vLLM Services expose the expected ports and select matching pod labels."""
     svc = vllm_services.get(svc_name)
     assert svc is not None, f"Missing Service '{svc_name}' in namespace 'services'"
     ports = [p.get("port") for p in (svc["spec"].get("ports") or [])]
@@ -217,6 +247,7 @@ def test_litellm_workloads_pin_worker1_and_use_secret_key_refs(
     kind: str,
     name: str,
 ) -> None:
+    """Verify LiteLLM workloads pin ai-worker1 and source secrets via secretKeyRef."""
     docs = load_yaml_docs(repo_root / rel_path)
     matches = [
         d for d in docs if d.get("kind") == kind and (d.get("metadata") or {}).get("name") == name
@@ -239,11 +270,13 @@ def test_litellm_workloads_pin_worker1_and_use_secret_key_refs(
 
 
 def test_litellm_storage_manifest_exists(repo_root: Path) -> None:
+    """Verify the LiteLLM storage manifest exists and defines at least one resource."""
     docs = load_yaml_docs(repo_root / "k8s" / "litellm" / "01-storage.yaml")
     assert docs, "k8s/litellm/01-storage.yaml must define storage resources"
 
 
 def test_litellm_configmap_routes_both_models(repo_root: Path) -> None:
+    """Verify the LiteLLM ConfigMap routes fast and smart models to their vLLM Services."""
     docs = load_yaml_docs(repo_root / "k8s" / "litellm" / "03-configmap.yaml")
     cm = next((d for d in docs if d.get("kind") == "ConfigMap"), None)
     assert cm is not None and "config.yaml" in (cm.get("data") or {})
@@ -287,6 +320,7 @@ def test_llm_gateway_network_policies_restrict_ports_and_selectors(
     expected_ports: set[str],
     expected_labels: tuple[str, ...],
 ) -> None:
+    """Verify gateway NetworkPolicies restrict ingress to the expected ports and labels."""
     docs = load_yaml_docs(repo_root / rel_path)
     np_docs = [d for d in docs if d.get("kind") == "NetworkPolicy"]
     assert np_docs, f"{rel_path}: no NetworkPolicy found"
@@ -307,6 +341,7 @@ def test_llm_gateway_network_policies_restrict_ports_and_selectors(
 def test_traefik_security_configmap_routes_v1_to_litellm_with_ip_ratelimit(
     repo_root: Path,
 ) -> None:
+    """Verify Traefik routes /v1 to LiteLLM using IP-based rate limiting."""
     docs = load_yaml_docs(repo_root / "k8s" / "traefik-security-configmap.yaml")
     cm = next((d for d in docs if d.get("kind") == "ConfigMap"), None)
     assert cm is not None and "security.yaml" in (cm.get("data") or {})

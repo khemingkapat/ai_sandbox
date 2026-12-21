@@ -22,6 +22,14 @@ _REMOTE_LABS_DIR = "/mnt/storage/projects/project1/starter_labs"
 
 
 def _discover_starter_notebooks(repo_root: Path) -> list[str]:
+    """Return sorted relative paths of starter `.ipynb` notebooks in templates.
+
+    Args:
+        repo_root: Root directory of the repository.
+
+    Returns:
+        Sorted POSIX-style paths relative to the starter labs template directory.
+    """
     base = repo_root / _STARTER_LABS_REL
     if not base.is_dir():
         return []
@@ -32,6 +40,11 @@ _DISCOVERED_NOTEBOOKS = _discover_starter_notebooks(_REPO_ROOT)
 
 
 def _probe_pod_overrides() -> str:
+    """Build JSON pod spec overrides mimicking a student interactive session.
+
+    Returns:
+        JSON-encoded Kubernetes Pod override string for `kubectl run`.
+    """
     spec = {
         "metadata": {
             "labels": {
@@ -120,6 +133,15 @@ def _probe_pod_overrides() -> str:
 
 @pytest.fixture(scope="module")
 def probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
+    """Start a module-scoped student probe pod and remove it on teardown.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Yields:
+        Name of the Running probe pod in the workload namespace.
+    """
     pod_name = f"verify-labs-{uuid.uuid4().hex[:8]}"
     try:
         kube.run(
@@ -168,6 +190,7 @@ def probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
 
 
 def test_canonical_starter_notebooks_present_in_templates(repo_root: Path) -> None:
+    """Verify the repository templates directory contains starter `.ipynb` notebooks."""
     notebooks = _discover_starter_notebooks(repo_root)
     assert notebooks, f"No starter notebooks found under {repo_root / _STARTER_LABS_REL}"
 
@@ -177,6 +200,7 @@ def test_seeded_starter_labs_permissions_and_count(
     cluster_cfg: ClusterConfig,
     repo_root: Path,
 ) -> None:
+    """Verify seeded starter labs enforce 1001:2001:2770 ownership and expected count."""
     stat_proc = kube.exec(
         "deploy/hpc-portal",
         ["stat", "-c", "%u:%g:%a", _REMOTE_LABS_DIR],
@@ -208,6 +232,7 @@ def test_prebaked_sdk_imports(
     cluster_cfg: ClusterConfig,
     probe_pod: str,
 ) -> None:
+    """Verify core prebaked AI and data SDK packages import cleanly in the student image."""
     packages = [
         "polars",
         "dask",
@@ -243,6 +268,7 @@ def test_storage_erofs_and_postgres_isolation(
     cluster_cfg: ClusterConfig,
     probe_pod: str,
 ) -> None:
+    """Verify datasets/models return EROFS and PostgreSQL port 5432 is unreachable."""
     script = (
         "import socket, sys\n"
         "for path in ('/mnt/storage/datasets/leak.txt', '/mnt/storage/models/leak.txt'):\n"
@@ -282,6 +308,7 @@ def test_starter_notebook_executes_headlessly(
     probe_pod: str,
     notebook_rel: str,
 ) -> None:
+    """Verify each seeded starter notebook executes cleanly via nbconvert."""
     stem = Path(notebook_rel).stem
     out_name = f"exec_{probe_pod}_{stem}.ipynb"
     try:

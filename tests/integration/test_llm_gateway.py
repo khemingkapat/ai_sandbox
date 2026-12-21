@@ -40,11 +40,26 @@ INFERENCE_WORKLOADS = (
 
 
 def _skip_if_gpu_maintenance(cluster_cfg: ClusterConfig) -> None:
+    """Skip the current test when GPU maintenance mode is enabled.
+
+    Args:
+        cluster_cfg: Active cluster configuration.
+    """
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE=true — skipping live L40 inference checks.")
 
 
 def _find_running_pod(kube: KubeClient, namespace: str, label_selector: str) -> str:
+    """Find the first Running pod matching a label selector or fail the test.
+
+    Args:
+        kube: Kubernetes CLI client.
+        namespace: Target namespace.
+        label_selector: Kubernetes label selector string.
+
+    Returns:
+        Name of the matching Running pod.
+    """
     data = kube.get_json(
         "pods",
         namespace=namespace,
@@ -57,6 +72,15 @@ def _find_running_pod(kube: KubeClient, namespace: str, label_selector: str) -> 
 
 
 def _get_litellm_master_key(kube: KubeClient, services_ns: str) -> str:
+    """Read and base64-decode LITELLM_MASTER_KEY from secret/litellm-secret.
+
+    Args:
+        kube: Kubernetes CLI client.
+        services_ns: Namespace containing `litellm-secret`.
+
+    Returns:
+        Decoded LiteLLM master key string.
+    """
     proc = kube.run(
         [
             "get",
@@ -95,17 +119,44 @@ def _portal_curl(
 
 @pytest.fixture
 def portal_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> str:
+    """Return the name of a Running hpc-portal pod.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Returns:
+        Pod name matching `app=hpc-portal`.
+    """
     return _find_running_pod(kube, cluster_cfg.slurm_ns, "app=hpc-portal")
 
 
 @pytest.fixture
 def litellm_key(kube: KubeClient, cluster_cfg: ClusterConfig) -> str:
+    """Return the LiteLLM master key after checking GPU maintenance state.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Returns:
+        Decoded LiteLLM master key string.
+    """
     _skip_if_gpu_maintenance(cluster_cfg)
     return _get_litellm_master_key(kube, cluster_cfg.services_ns)
 
 
 @pytest.fixture
 def netpol_probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
+    """Provide a unique probe pod name and delete it from workload on teardown.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Yields:
+        Unique pod name for NetworkPolicy egress probing.
+    """
     pod_name = f"llm-gw-netpol-probe-{uuid.uuid4().hex[:8]}"
     yield pod_name
     with suppress(Exception):
@@ -113,6 +164,7 @@ def netpol_probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[s
 
 
 def test_inference_workloads_ready(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
+    """Verify all central inference and LiteLLM workloads complete rollout cleanly."""
     _skip_if_gpu_maintenance(cluster_cfg)
     for resource in INFERENCE_WORKLOADS:
         kube.run(
@@ -124,6 +176,7 @@ def test_inference_workloads_ready(kube: KubeClient, cluster_cfg: ClusterConfig)
 def test_dual_vllm_placement_and_runtime_hardening(
     kube: KubeClient, cluster_cfg: ClusterConfig
 ) -> None:
+    """Verify vLLM Deployments run on L40 with Recreate, offline mode, and tight tolerations."""
     _skip_if_gpu_maintenance(cluster_cfg)
     for name in ("vllm-smart", "vllm-fast"):
         deploy = kube.get_json("deployment", name, namespace=cluster_cfg.services_ns)
@@ -205,6 +258,7 @@ def test_l40_vram_floor_and_readonly_model_cache(
 def test_unauthenticated_models_rejected(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
+    """Verify unauthenticated GET /v1/models requests are rejected with HTTP 401."""
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -217,6 +271,7 @@ def test_unauthenticated_models_rejected(
 def test_authenticated_models_expose_catalog(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, litellm_key: str
 ) -> None:
+    """Verify authenticated GET /v1/models exposes all expected served models."""
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -239,6 +294,7 @@ def test_authenticated_models_expose_catalog(
 def test_embeddings_endpoint_returns_1024_dim(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, litellm_key: str
 ) -> None:
+    """Verify POST /v1/embeddings returns a 1024-dimensional BGE-M3 embedding."""
     payload = json.dumps({"model": "BAAI/bge-m3", "input": "ci smoke test"})
     proc = _portal_curl(
         kube,
@@ -267,6 +323,7 @@ def test_embeddings_endpoint_returns_1024_dim(
 def test_vllm_smart_parsers_tool_calls_and_reasoning(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
+    """Verify vllm-smart parses both function tool_calls and reasoning responses."""
     _skip_if_gpu_maintenance(cluster_cfg)
     endpoint = f"http://vllm-smart-service.{cluster_cfg.services_ns}.svc.cluster.local:8001/v1/chat/completions"
 
@@ -344,6 +401,7 @@ def test_vllm_smart_parsers_tool_calls_and_reasoning(
 def test_litellm_admin_routes_not_exposed(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str, route: str
 ) -> None:
+    """Verify LiteLLM admin routes are blocked with HTTP 404 or Portal 401."""
     proc = _portal_curl(
         kube,
         cluster_cfg.slurm_ns,
@@ -365,6 +423,7 @@ def test_litellm_admin_routes_not_exposed(
 def test_random_bearer_flood_hits_rate_limit(
     kube: KubeClient, cluster_cfg: ClusterConfig, portal_pod: str
 ) -> None:
+    """Verify rapid requests with random Bearer tokens trigger Traefik HTTP 429."""
     saw_429 = False
     for idx in range(1, 41):
         proc = _portal_curl(
@@ -393,6 +452,7 @@ def test_random_bearer_flood_hits_rate_limit(
 def test_workload_cannot_reach_litellm_postgres(
     kube: KubeClient, cluster_cfg: ClusterConfig, netpol_probe_pod: str
 ) -> None:
+    """Verify workload pods are blocked from connecting to litellm-postgres:5432."""
     cmd = (
         f"nc -zw3 litellm-postgres.{cluster_cfg.services_ns}.svc.cluster.local 5432 "
         "&& echo CONNECTED || echo BLOCKED_TCP"

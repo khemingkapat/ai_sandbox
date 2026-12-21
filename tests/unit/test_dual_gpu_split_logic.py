@@ -66,6 +66,19 @@ def _node(
     ready: str = "True",
     extra_labels: dict[str, str] | None = None,
 ) -> dict[str, Any]:
+    """Build a synthetic Kubernetes Node dict with GPU labels and status.
+
+    Args:
+        name: Node metadata name.
+        role: Value for the `gpu-role` label.
+        model: Value for the `gpu-model` label.
+        gpus: Allocatable and capacity count for `nvidia.com/gpu`.
+        ready: Ready condition status string.
+        extra_labels: Optional additional node labels.
+
+    Returns:
+        Minimal Node manifest matching validator expectations.
+    """
     labels = {
         "accelerator": "nvidia-gpu",
         "gpu-role": role,
@@ -83,6 +96,16 @@ def _node(
 
 
 def _plugin_pod(label_name: str, node_name: str, phase: str = "Running") -> dict[str, Any]:
+    """Build a synthetic NVIDIA device-plugin Pod dict.
+
+    Args:
+        label_name: Value for the `name` pod label.
+        node_name: Scheduled node name.
+        phase: Pod status phase.
+
+    Returns:
+        Minimal Pod manifest for device-plugin placement checks.
+    """
     return {
         "metadata": {"name": f"{label_name}-xyz", "labels": {"name": label_name}},
         "spec": {"nodeName": node_name},
@@ -97,6 +120,17 @@ def _slurmd_pod(
     ready: bool = True,
     mem_limit: str = "12Gi",
 ) -> dict[str, Any]:
+    """Build a synthetic `slurmd` GPU worker Pod dict.
+
+    Args:
+        node_name: Scheduled node name.
+        phase: Pod status phase.
+        ready: Readiness flag for the `slurmd` container.
+        mem_limit: Memory limit string for the `slurmd` container.
+
+    Returns:
+        Minimal Pod manifest for Slurm GPU worker checks.
+    """
     return {
         "metadata": {"name": "slurm-worker-slurmd-gpu-0"},
         "spec": {
@@ -114,6 +148,15 @@ def _slurmd_pod(
 
 
 def _vllm_deploy(name: str, hostname: str) -> dict[str, Any]:
+    """Build a synthetic vLLM Deployment dict pinned to a hostname.
+
+    Args:
+        name: Deployment metadata name.
+        hostname: Target `kubernetes.io/hostname` nodeSelector value.
+
+    Returns:
+        Minimal Deployment manifest for placement validation.
+    """
     return {
         "metadata": {"name": name},
         "spec": {"template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": hostname}}}},
@@ -121,6 +164,16 @@ def _vllm_deploy(name: str, hostname: str) -> dict[str, Any]:
 
 
 def _vllm_pod(name: str, app_label: str, node_name: str) -> dict[str, Any]:
+    """Build a synthetic Running vLLM Pod dict.
+
+    Args:
+        name: Pod metadata name.
+        app_label: Value for the `app.kubernetes.io/name` label.
+        node_name: Scheduled node name.
+
+    Returns:
+        Minimal Pod manifest for placement validation.
+    """
     return {
         "metadata": {"name": name, "labels": {"app.kubernetes.io/name": app_label}},
         "spec": {"nodeName": node_name},
@@ -134,6 +187,7 @@ def _vllm_pod(name: str, app_label: str, node_name: str) -> dict[str, Any]:
 
 
 def test_normalize_gpu_uuid() -> None:
+    """Verify normalize_gpu_uuid extracts lowercase GPU UUIDs or returns empty string."""
     assert (
         normalize_gpu_uuid("GPU-11111111-2222-3333-4444-555555555555, NVIDIA L40")
         == "gpu-11111111-2222-3333-4444-555555555555"
@@ -143,6 +197,7 @@ def test_normalize_gpu_uuid() -> None:
 
 
 def test_parse_sinfo_nodes_and_partition_state() -> None:
+    """Verify sinfo node parsing and partition availability classification."""
     parsed = parse_sinfo_nodes("\n  slurmd-gpu-0|gpu:1  \n\nslurmd-gpu-1|gpu:1\n")
     assert parsed == [
         SinfoNode(node="slurmd-gpu-0", gres="gpu:1"),
@@ -158,6 +213,7 @@ def test_parse_sinfo_nodes_and_partition_state() -> None:
 
 
 def test_parse_squeue_job() -> None:
+    """Verify parse_squeue_job parses PENDING/RUNNING rows and ignores blank input."""
     assert parse_squeue_job("PENDING|(Resources)\n", job_id="42") == SqueueJob(
         job_id="42", state="PENDING", reason="Resources"
     )
@@ -168,6 +224,7 @@ def test_parse_squeue_job() -> None:
 
 
 def test_slurm_client_exec_contracts() -> None:
+    """Verify SlurmClient dispatches expected kubectl exec commands and parses outputs."""
     runner = _FakeRunner(
         [
             (0, "101\n", ""),
@@ -202,6 +259,7 @@ def test_slurm_client_exec_contracts() -> None:
 
 
 def test_node_labels_and_gpu_capacity() -> None:
+    """Verify node label and GPU capacity validators accept valid nodes and report mismatches."""
     l40 = _node(INFERENCE_NODE, role="inference", model="l40", gpus="4")
     rtx = _node(COMPUTE_NODE, role="compute", model="rtx3060ti", gpus="1")
 
@@ -217,6 +275,7 @@ def test_node_labels_and_gpu_capacity() -> None:
 
 
 def test_disjoint_device_plugins() -> None:
+    """Verify device-plugin validation rejects misplaced or duplicate plugin pods."""
     happy = [
         _plugin_pod(INFERENCE_PLUGIN_LABEL, INFERENCE_NODE),
         _plugin_pod(COMPUTE_PLUGIN_LABEL, COMPUTE_NODE),
@@ -239,6 +298,7 @@ def test_disjoint_device_plugins() -> None:
 
 
 def test_slurmd_gpu_worker_and_registration() -> None:
+    """Verify slurmd GPU worker checks memory limits, node labels, and Slurm GRES registration."""
     node = _node(COMPUTE_NODE, role="compute", model="rtx3060ti", gpus="1")
     assert validate_slurmd_gpu_worker(_slurmd_pod(), node) == []
 
@@ -265,6 +325,7 @@ def test_slurmd_gpu_worker_and_registration() -> None:
 
 
 def test_vllm_placement_and_distinct_uuids() -> None:
+    """Verify vLLM placement checks and GPU UUID collision detection."""
     deploys = [
         _vllm_deploy("vllm-fast", INFERENCE_NODE),
         _vllm_deploy("vllm-smart", INFERENCE_NODE),
@@ -295,6 +356,7 @@ def test_vllm_placement_and_distinct_uuids() -> None:
 
 
 def test_pending_reason_sequence() -> None:
+    """Verify pending-reason validation accepts Resources waits and rejects leaks or stalls."""
     steady = [SqueueJob("2", "PENDING", "Resources")] * 3
     assert validate_pending_reason_sequence(steady, required_checks=3) == []
 
@@ -328,6 +390,7 @@ def test_should_run_gpu_split(
     maint: bool,
     expected: bool,
 ) -> None:
+    """Verify dual-GPU split gating requires both GPU tiers online and not in maintenance."""
     should_run, reason = should_run_gpu_split(inf_gpus, comp_gpus, gpu_maintenance=maint)
     assert should_run is expected
     assert reason

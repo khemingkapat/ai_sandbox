@@ -18,7 +18,15 @@ from .config import (
 
 
 def build_vllm_prompt(idx: int, profile: str = DEFAULT_VLLM_PROFILE) -> str:
-    """Build a unique per-student prompt so prefix caching cannot collapse requests."""
+    """Build a unique per-student prompt so prefix caching cannot collapse requests.
+
+    Args:
+        idx: Zero-based probe index used to diversify the prompt text and topic.
+        profile: Prompt profile selector (``"smoke"`` or ``"realistic"``).
+
+    Returns:
+        Prompt string tailored to the requested probe index and profile.
+    """
     student_tag = f"{STRESS_USER_PREFIX}{idx:02d}"
     if profile == "smoke":
         return f"[{student_tag} req-{idx}] Reply with OK."
@@ -31,7 +39,15 @@ def build_vllm_prompt(idx: int, profile: str = DEFAULT_VLLM_PROFILE) -> str:
 
 
 def discover_vllm_model(traefik_https_port: int, vllm_secret: bytes | None) -> str:
-    """Best-effort auto-discovery via GET /v1/models, falling back to DEFAULT_VLLM_MODEL."""
+    """Best-effort auto-discovery via GET /v1/models, falling back to DEFAULT_VLLM_MODEL.
+
+    Args:
+        traefik_https_port: Local loopback HTTPS port forwarded to Traefik.
+        vllm_secret: Optional HS256 signing secret for the vLLM Bearer token.
+
+    Returns:
+        First model ID reported by ``/v1/models``, or ``DEFAULT_VLLM_MODEL`` on fallback.
+    """
     headers: dict[str, str] = {}
     if vllm_secret:
         token = make_vllm_jwt(f"{STRESS_USER_PREFIX}00", vllm_secret)
@@ -68,6 +84,19 @@ def run_central_services_contention(
     """Concurrently probe Qdrant, MLflow, and L40 vLLM through Traefik HTTPS.
 
     Explicitly classifies Traefik 429 (global vllm-inflight: 15) separately from L40 5xx.
+
+    Args:
+        n_probes: Number of concurrent probes issued to each central service.
+        traefik_https_port: Local loopback HTTPS port forwarded to Traefik.
+        vllm_secret: Optional HS256 signing secret for minting vLLM Bearer JWTs.
+        skip_vllm: When ``True``, bypass vLLM chat completion probes.
+        vllm_model: Model identifier sent in vLLM chat completion requests.
+        vllm_max_tokens: Maximum tokens requested per vLLM completion.
+        vllm_profile: Prompt profile name (``"smoke"`` or ``"realistic"``).
+
+    Returns:
+        Dictionary with per-service status counts and p50/p95 latencies for
+        ``qdrant``, ``mlflow``, and ``vllm``.
     """
     qdrant_codes: list[int] = []
     qdrant_latencies_ms: list[float] = []

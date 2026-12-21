@@ -17,6 +17,14 @@ class TelemetrySampler:
     1. kubectl top nodes (workingSet) + node Ready state
     2. SSH /proc/meminfo (MemTotal, MemAvailable, MemAvailable%) + /proc/stat (iowait%)
     Never triggers false RAM aborts on Linux buff/cache.
+
+    Attributes:
+        cluster: Cluster client used for ``kubectl`` and SSH telemetry queries.
+        nodes: Mapping of cluster node name to IP address.
+        interval_sec: Polling interval in seconds between samples.
+        mem_avail_abort_pct: Guardrail threshold for node ``MemAvailable`` percentage.
+        samples: Accumulated list of collected telemetry sample dictionaries.
+        guardrail_breach: First guardrail breach reason observed, or ``None``.
     """
 
     def __init__(
@@ -26,6 +34,14 @@ class TelemetrySampler:
         interval_sec: int = 5,
         mem_avail_abort_pct: float = 10.0,
     ):
+        """Initialize the background telemetry sampler.
+
+        Args:
+            cluster: Cluster client used to run ``kubectl`` and SSH probes.
+            nodes: Mapping of node name to IP address for SSH ``/proc`` polling.
+            interval_sec: Sampling interval in seconds.
+            mem_avail_abort_pct: Abort threshold for node ``MemAvailable`` percentage.
+        """
         self.cluster = cluster
         self.nodes = nodes
         self.interval_sec = interval_sec
@@ -94,6 +110,15 @@ class TelemetrySampler:
         }
 
     def sample_once(self) -> dict[str, Any]:
+        """Collect a single telemetry snapshot across Kubernetes and SSH ``/proc``.
+
+        Evaluates node readiness and ``MemAvailable%`` guardrails and records the
+        first observed breach on ``self.guardrail_breach``.
+
+        Returns:
+            Telemetry sample dictionary containing timestamp, node readiness,
+            ``kubectl top`` metrics, per-node ``/proc`` stats, and any breach string.
+        """
         ts = utc_now_iso()
         node_ready = self.cluster.get_nodes_status()
         top_nodes = self.cluster.get_kubectl_top_nodes()
@@ -146,17 +171,29 @@ class TelemetrySampler:
             self._stop_evt.wait(self.interval_sec)
 
     def start(self) -> None:
+        """Start the background daemon thread that samples telemetry periodically."""
         self._stop_evt.clear()
         self._thread = threading.Thread(target=self._run_loop, daemon=True)
         self._thread.start()
 
     def stop(self) -> None:
+        """Signal the sampling loop to exit and join the background thread."""
         self._stop_evt.set()
         if self._thread is not None:
             self._thread.join(timeout=10)
             self._thread = None
 
     def summarize_window(self, start_idx: int) -> dict[str, Any]:
+        """Summarize telemetry samples collected from ``start_idx`` onward.
+
+        Args:
+            start_idx: Starting index into ``self.samples`` for the current step window.
+
+        Returns:
+            Dictionary with sample count, per-node minimum ``MemAvailable%``,
+            per-node maximum ``iowait%``, last ``kubectl top`` snapshot, and any
+            guardrail breach string. Returns an empty dictionary if no samples exist.
+        """
         with self._lock:
             window = self.samples[start_idx:]
         if not window:

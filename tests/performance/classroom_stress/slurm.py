@@ -14,12 +14,27 @@ from .config import (
 
 
 def resolve_slurm_cpu_jobs(configured: int, n_users: int) -> int:
-    """Resolve batch-cpu job count: 0 scales with step N, >0 is a fixed count."""
+    """Resolve batch-cpu job count: 0 scales with step N, >0 is a fixed count.
+
+    Args:
+        configured: Configured ``--slurm-cpu-jobs`` value (``0`` means scale with ``n_users``).
+        n_users: Current step concurrency level.
+
+    Returns:
+        Effective number of ``batch-cpu`` array tasks to submit.
+    """
     return n_users if configured == 0 else configured
 
 
 def parse_sbatch_job_ids(stdout: str) -> list[str]:
-    """Extract numeric Slurm job IDs from sbatch --parsable output."""
+    """Extract numeric Slurm job IDs from sbatch --parsable output.
+
+    Args:
+        stdout: Raw stdout text returned by one or more ``sbatch --parsable`` invocations.
+
+    Returns:
+        List of numeric job ID strings in submission order.
+    """
     ids: list[str] = []
     for line in stdout.splitlines():
         jid = line.strip().split(";")[0]
@@ -29,7 +44,14 @@ def parse_sbatch_job_ids(stdout: str) -> list[str]:
 
 
 def normalize_slurm_state(raw_state: str) -> str:
-    """Normalize Slurm state tokens such as 'CANCELLED+' or 'CANCELLED by 0'."""
+    """Normalize Slurm state tokens such as 'CANCELLED+' or 'CANCELLED by 0'.
+
+    Args:
+        raw_state: Raw state string reported by ``sacct`` or ``squeue``.
+
+    Returns:
+        Uppercased primary state token without trailing ``+``, or ``"UNKNOWN"`` if blank.
+    """
     token = raw_state.strip().split()[0] if raw_state.strip() else "UNKNOWN"
     return token.rstrip("+").upper()
 
@@ -38,6 +60,12 @@ def parse_sacct_terminal_states(stdout: str) -> dict[str, str]:
     """Parse `sacct -n -P -j <ids> -o JobID,State` into {job_id: normalized_state}.
 
     Skips sub-step lines such as '.batch' and '.extern'.
+
+    Args:
+        stdout: Raw pipe-delimited stdout text returned by ``sacct -n -P``.
+
+    Returns:
+        Mapping of top-level job or array task ID to its normalized state string.
     """
     states: dict[str, str] = {}
     for line in stdout.splitlines():
@@ -61,6 +89,15 @@ def run_slurm_batch_saturation(
 
     Tracks drain via squeue (never treating squeue errors as completion) and
     verifies terminal states via sacct.
+
+    Args:
+        n_cpu_jobs: Number of ``batch-cpu`` array tasks to submit (``0`` skips CPU submission).
+        cluster: Cluster client used to execute Slurm commands inside ``slurm-controller-0``.
+        drain_timeout_sec: Maximum seconds to poll ``squeue`` waiting for jobs to drain.
+
+    Returns:
+        Summary dictionary of submitted/expected task counts, terminal state counts,
+        drain and timeout flags, captured command errors, and elapsed seconds.
     """
     submit_t0 = time.perf_counter()
     cpu_job_ids: list[str] = []

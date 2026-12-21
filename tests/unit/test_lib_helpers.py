@@ -44,6 +44,7 @@ class _FakeRunner:
 
 
 def test_cluster_config_defaults_from_empty_env(tmp_path: Path) -> None:
+    """Verify ClusterConfig populates expected defaults when env is empty."""
     # Arrange & Act
     cfg = ClusterConfig.from_env({}, repo_root=tmp_path)
 
@@ -59,6 +60,7 @@ def test_cluster_config_defaults_from_empty_env(tmp_path: Path) -> None:
 
 
 def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
+    """Verify ClusterConfig parses kubeconfig, portal URL, and boolean env overrides."""
     # Arrange
     env = {
         "KUBECONFIG": "/tmp/kubeconfig",
@@ -78,6 +80,7 @@ def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
 
 
 def test_mint_hs256_jwt_round_trips_unified_claims() -> None:
+    """Verify minted HS256 JWTs decode back to the expected unified claim set."""
     # Arrange
     now = 1_700_000_000
 
@@ -98,6 +101,7 @@ def test_mint_hs256_jwt_round_trips_unified_claims() -> None:
 
 
 def test_decode_jwt_payload_rejects_malformed_token() -> None:
+    """Verify decode_jwt_payload raises ValueError for tokens without three segments."""
     with pytest.raises(ValueError, match="Expected 3 JWT segments"):
         decode_jwt_payload("not-a-jwt")
 
@@ -113,10 +117,12 @@ def test_decode_jwt_payload_rejects_malformed_token() -> None:
     ],
 )
 def test_parse_k8s_memory_gi(raw: object, expected: Decimal | None) -> None:
+    """Verify Kubernetes memory quantities convert accurately to GiB Decimals."""
     assert parse_k8s_memory_gi(raw) == expected
 
 
 def test_extract_flag_value_handles_both_forms() -> None:
+    """Verify extract_flag_value supports both separate-arg and equals-delimited flags."""
     args = ["--model", "Qwen/Qwen3.5-0.8B", "--gpu-memory-utilization=0.35"]
     assert extract_flag_value(args, "--model") == "Qwen/Qwen3.5-0.8B"
     assert extract_flag_value(args, "--gpu-memory-utilization") == "0.35"
@@ -124,6 +130,7 @@ def test_extract_flag_value_handles_both_forms() -> None:
 
 
 def test_has_exact_toleration_matches_all_fields() -> None:
+    """Verify has_exact_toleration requires exact matches across all toleration fields."""
     tolerations = [
         {
             "key": "slinky.slurm.net/managed-node",
@@ -149,6 +156,7 @@ def test_has_exact_toleration_matches_all_fields() -> None:
 
 
 def test_kube_client_get_json_injects_kubeconfig_and_parses_output() -> None:
+    """Verify KubeClient.get_json passes KUBECONFIG and parses JSON stdout."""
     # Arrange
     runner = _FakeRunner(stdout=json.dumps({"metadata": {"name": "hpc-portal"}}))
     kube = KubeClient(kubeconfig="/custom/kubeconfig", runner=runner)
@@ -164,6 +172,7 @@ def test_kube_client_get_json_injects_kubeconfig_and_parses_output() -> None:
 
 
 def test_kube_client_is_reachable_returns_false_on_nonzero_exit() -> None:
+    """Verify KubeClient.is_reachable returns False when kubectl exits non-zero."""
     runner = _FakeRunner(returncode=1, stderr="connection refused")
     kube = KubeClient(runner=runner)
     assert kube.is_reachable() is False

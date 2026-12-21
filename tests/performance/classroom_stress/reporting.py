@@ -16,6 +16,14 @@ from .slurm import resolve_slurm_cpu_jobs
 
 
 def render_markdown_summary(report: dict[str, Any]) -> str:
+    """Render a stress-test report dictionary as a Markdown summary table.
+
+    Args:
+        report: Structured stress-test report matching schema version ``"1.0"``.
+
+    Returns:
+        Markdown document string including run metadata, verdict, and step table.
+    """
     abort_reason = report["verdict"].get("abort_reason") or "none"
     lines = [
         "# Classroom Step-Load Stress-Test Summary",
@@ -62,6 +70,14 @@ def render_markdown_summary(report: dict[str, Any]) -> str:
 
 
 def build_dry_run_report(cfg: HarnessConfig) -> dict[str, Any]:
+    """Build an offline preview report without contacting the cluster.
+
+    Args:
+        cfg: Parsed harness configuration controlling steps and probe options.
+
+    Returns:
+        Schema-compatible preview report dictionary with ``dry_run`` set to ``True``.
+    """
     steps_preview = []
     for n in cfg.steps:
         cpu_tasks = resolve_slurm_cpu_jobs(cfg.slurm_cpu_jobs, n)
@@ -169,6 +185,12 @@ def build_dry_run_report(cfg: HarnessConfig) -> dict[str, Any]:
 
 
 def write_outputs(report: dict[str, Any], cfg: HarnessConfig) -> None:
+    """Persist optional JSON/Markdown artifacts and print the report to stdout.
+
+    Args:
+        report: Structured stress-test report dictionary to serialize.
+        cfg: Harness configuration providing optional ``output_json`` and ``output_md`` paths.
+    """
     md_text = render_markdown_summary(report)
     if cfg.output_json:
         with open(cfg.output_json, "w", encoding="utf-8") as f:

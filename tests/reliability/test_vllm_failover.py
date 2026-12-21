@@ -23,6 +23,17 @@ WAIT_POLL_SEC = float(os.environ.get("WAIT_POLL_SEC", "5"))
 def _get_pod_summary(
     kube: KubeClient, namespace: str, label_selector: str, container: str
 ) -> tuple[str, str, bool, int] | None:
+    """Fetch name, phase, readiness, and restart count for a labeled pod.
+
+    Args:
+        kube: Kubernetes CLI client.
+        namespace: Target namespace.
+        label_selector: Kubernetes label selector string.
+        container: Container name to inspect in `containerStatuses`.
+
+    Returns:
+        Tuple of `(name, phase, ready, restarts)` or None if no pod exists.
+    """
     data = kube.get_json("pods", namespace=namespace, label_selector=label_selector)
     items = data.get("items", [])
     if not items:
@@ -49,6 +60,18 @@ def _wait_for_pod_ready(
     *,
     exclude_pod: str | None = None,
 ) -> tuple[str, int]:
+    """Poll until a matching pod is Running and Ready.
+
+    Args:
+        kube: Kubernetes CLI client.
+        namespace: Target namespace.
+        app_label: Value for `app.kubernetes.io/name`.
+        timeout_sec: Maximum wait duration in seconds.
+        exclude_pod: Optional pod name to ignore while waiting for replacement.
+
+    Returns:
+        Tuple of `(pod_name, restart_count)` for the Ready pod.
+    """
     deadline = time.monotonic() + timeout_sec
     selector = f"app.kubernetes.io/name={app_label}"
     while time.monotonic() < deadline:
@@ -77,6 +100,7 @@ def test_sibling_vllm_pod_restart_isolation(
     victim_app: str,
     survivor_app: str,
 ) -> None:
+    """Verify deleting one vLLM pod recovers cleanly without restarting its sibling."""
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE=true — skipping live L40 failover probe.")
 

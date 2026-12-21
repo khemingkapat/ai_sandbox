@@ -34,10 +34,28 @@ pytestmark = [pytest.mark.integration, pytest.mark.gpu]
 
 
 def _get_node(kube: KubeClient, name: str) -> dict[str, Any]:
+    """Fetch a Kubernetes Node manifest as JSON.
+
+    Args:
+        kube: Kubernetes CLI client.
+        name: Node metadata name.
+
+    Returns:
+        Parsed Node manifest dictionary.
+    """
     return kube.get_json("node", name)
 
 
 def _require_compute_gpu(kube: KubeClient, cluster_cfg: ClusterConfig) -> dict[str, Any]:
+    """Ensure the compute GPU node is online and not under maintenance.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Returns:
+        Parsed Node manifest for the compute GPU node.
+    """
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE is enabled")
     node = _get_node(kube, COMPUTE_NODE)
@@ -50,6 +68,15 @@ def _require_dual_gpu(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Ensure both inference and compute GPU nodes are ready for split checks.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Returns:
+        Tuple of `(inference_node, compute_node)` manifests.
+    """
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE is enabled")
     inf_node = _get_node(kube, INFERENCE_NODE)
@@ -71,6 +98,17 @@ def _query_vllm_gpu_identity(
     pod_name: str,
     container: str,
 ) -> tuple[str, str]:
+    """Query the GPU UUID and model name visible inside a vLLM pod.
+
+    Args:
+        kube: Kubernetes CLI client.
+        namespace: Namespace hosting the vLLM pod.
+        pod_name: Target vLLM pod name.
+        container: Container name within the pod.
+
+    Returns:
+        Tuple of `(normalized_uuid, model_name)`.
+    """
     proc = kube.exec(
         pod_name,
         ["nvidia-smi", "--query-gpu=uuid,name", "--format=csv,noheader"],
@@ -101,6 +139,7 @@ def test_compute_node_labels_capacity_and_device_plugin(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify the compute node carries expected GPU labels, capacity, and device plugin."""
     node = _require_compute_gpu(kube, cluster_cfg)
     assert validate_node_labels(node, expected_role="compute", expected_model="rtx3060ti") == []
     assert validate_node_gpu_capacity(node, exact_gpus=1, field="capacity") == []
@@ -127,6 +166,7 @@ def test_disjoint_device_plugins_and_slurmd_cap(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify disjoint device plugins, slurmd caps, and Slurm GPU GRES registration."""
     inf_node, comp_node = _require_dual_gpu(kube, cluster_cfg)
     assert validate_node_labels(inf_node, expected_role="inference", expected_model="l40") == []
     assert validate_node_labels(
@@ -150,6 +190,7 @@ def test_dual_gpu_vllm_placement_guard(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify vLLM Deployments and Pods remain pinned strictly to the inference node."""
     _require_dual_gpu(kube, cluster_cfg)
     deployments = kube.get_json("deployments", namespace=cluster_cfg.services_ns).get("items", [])
     pods = kube.get_json("pods", namespace=cluster_cfg.services_ns).get("items", [])
@@ -160,6 +201,7 @@ def test_baseline_cluster_invariants(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify core control/worker nodes, Slurm daemons, Portal, and Qdrant are healthy."""
     for node_name in ("ai-control", "ai-worker1"):
         node = _get_node(kube, node_name)
         conditions = node.get("status", {}).get("conditions", [])
@@ -180,6 +222,7 @@ def test_live_compute_sbatch_job_runs_on_rtx3060ti(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify a Slurm batch-gpu job executes on the dedicated RTX 3060 Ti compute GPU."""
     _require_compute_gpu(kube, cluster_cfg)
     slurm = SlurmClient(kube, namespace=cluster_cfg.slurm_ns)
     out_path = f"/mnt/storage/scratch/pytest-gpu-{uuid.uuid4().hex[:8]}.out"
@@ -207,6 +250,7 @@ def test_simultaneous_dual_load_and_negative_placement(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify concurrent vLLM and Slurm GPU workloads use distinct GPUs without spilling."""
     _require_dual_gpu(kube, cluster_cfg)
     hold_sec = int(os.environ.get("DUAL_GPU_HOLD_SEC", "60"))
     poll_sec = float(os.environ.get("DUAL_GPU_POLL_SEC", "2"))

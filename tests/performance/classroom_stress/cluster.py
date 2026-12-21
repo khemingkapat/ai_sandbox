@@ -23,9 +23,22 @@ from .config import (
 
 
 class ClusterClient:
-    """Thin stdlib wrapper around kubectl and unattended SSH."""
+    """Thin stdlib wrapper around kubectl and unattended SSH.
+
+    Attributes:
+        kubeconfig: Path to the Kubernetes kubeconfig file.
+        ssh_key: Path to the SSH private key used for cluster node commands.
+        ssh_user: SSH username for cluster nodes.
+    """
 
     def __init__(self, kubeconfig: str, ssh_key: str, ssh_user: str):
+        """Initialize the cluster client with kubeconfig and SSH credentials.
+
+        Args:
+            kubeconfig: Path to the kubeconfig file (empty string uses ambient env).
+            ssh_key: Path to the SSH private key file.
+            ssh_user: SSH username for connecting to cluster nodes.
+        """
         self.kubeconfig = kubeconfig
         self.ssh_key = ssh_key
         self.ssh_user = ssh_user
@@ -36,6 +49,20 @@ class ClusterClient:
     def kubectl(
         self, args: list[str], timeout: int = 30, check: bool = False
     ) -> subprocess.CompletedProcess[str]:
+        """Execute a ``kubectl`` command using the configured kubeconfig environment.
+
+        Args:
+            args: Arguments appended after ``kubectl``.
+            timeout: Command timeout in seconds.
+            check: If ``True``, raise ``CalledProcessError`` on non-zero exit status.
+
+        Returns:
+            Completed subprocess result with captured text stdout and stderr.
+
+        Raises:
+            subprocess.CalledProcessError: If ``check`` is ``True`` and kubectl fails.
+            subprocess.TimeoutExpired: If the command exceeds ``timeout`` seconds.
+        """
         cmd = ["kubectl", *args]
         return subprocess.run(
             cmd,
@@ -49,6 +76,16 @@ class ClusterClient:
     def ssh(
         self, host_ip: str, remote_cmd: str, timeout: int = 10
     ) -> subprocess.CompletedProcess[str]:
+        """Execute a non-interactive SSH command on a cluster node.
+
+        Args:
+            host_ip: Target node IP address or hostname.
+            remote_cmd: Shell command string executed on the remote host.
+            timeout: Command and connect timeout ceiling in seconds.
+
+        Returns:
+            Completed subprocess result with captured text stdout and stderr.
+        """
         cmd = [
             "ssh",
             "-i",
@@ -73,6 +110,12 @@ class ClusterClient:
         )
 
     def fetch_university_jwt_secret(self) -> bytes:
+        """Read ``UNIVERSITY_JWT_SECRET`` from ``deploy/hpc-portal`` in namespace ``slurm``.
+
+        Returns:
+            UTF-8 encoded secret bytes, falling back to
+            ``DEFAULT_UNIVERSITY_JWT_SECRET`` if the env var is absent or unreadable.
+        """
         jsonpath = (
             'jsonpath={.spec.template.spec.containers[0].env'
             '[?(@.name=="UNIVERSITY_JWT_SECRET")].value}'
@@ -87,6 +130,11 @@ class ClusterClient:
         return val.encode("utf-8")
 
     def fetch_vllm_jwt_secret(self) -> bytes | None:
+        """Read and base64-decode ``jwt.key`` from Secret ``slurm-auth-jwt``.
+
+        Returns:
+            Decoded JWT signing key bytes, or ``None`` if unavailable or invalid.
+        """
         res = self.kubectl(
             [
                 "get",
@@ -107,6 +155,12 @@ class ClusterClient:
             return None
 
     def get_nodes_status(self) -> dict[str, str]:
+        """Query Kubernetes node readiness via ``kubectl get nodes -o json``.
+
+        Returns:
+            Mapping of node name to ``"Ready"``, ``"NotReady"``, or ``"Unknown"``.
+            Returns an empty dictionary if the query or JSON decode fails.
+        """
         res = self.kubectl(["get", "nodes", "-o", "json"], timeout=15)
         if res.returncode != 0:
             return {}
@@ -127,6 +181,12 @@ class ClusterClient:
         return out
 
     def get_kubectl_top_nodes(self) -> dict[str, dict[str, str]]:
+        """Query current CPU and memory working-set usage via ``kubectl top nodes``.
+
+        Returns:
+            Mapping of node name to ``cpu_cores``, ``cpu_pct``, ``mem_working_set``,
+            and ``mem_pct`` strings. Returns an empty dictionary on failure.
+        """
         res = self.kubectl(["top", "nodes", "--no-headers"], timeout=15)
         if res.returncode != 0:
             return {}
@@ -144,9 +204,18 @@ class ClusterClient:
 
 
 class PortForwardManager:
-    """Manages local kubectl port-forward processes with clean teardown."""
+    """Manages local kubectl port-forward processes with clean teardown.
+
+    Attributes:
+        kubeconfig: Path to the Kubernetes kubeconfig file.
+    """
 
     def __init__(self, kubeconfig: str):
+        """Initialize the port-forward manager.
+
+        Args:
+            kubeconfig: Path to the kubeconfig file (empty string uses ambient env).
+        """
         self.kubeconfig = kubeconfig
         self._env = os.environ.copy()
         if kubeconfig:
@@ -154,6 +223,19 @@ class PortForwardManager:
         self._procs: list[subprocess.Popen[str]] = []
 
     def start(self, namespace: str, resource: str, remote_port: int) -> int:
+        """Start a loopback ``kubectl port-forward`` and wait until it accepts TCP.
+
+        Args:
+            namespace: Kubernetes namespace owning the target resource.
+            resource: Target resource reference (for example, ``"svc/portal"``).
+            remote_port: Port number on the target Kubernetes resource.
+
+        Returns:
+            Local TCP port bound on ``127.0.0.1``.
+
+        Raises:
+            RuntimeError: If the subprocess exits early or fails to listen within 15s.
+        """
         local_port = find_free_port()
         cmd = [
             "kubectl",
@@ -202,6 +284,7 @@ class PortForwardManager:
         )
 
     def stop_all(self) -> None:
+        """Terminate all managed port-forward subprocesses and close their stderr pipes."""
         for proc in self._procs:
             if proc.poll() is None:
                 try:
@@ -221,9 +304,19 @@ class CleanupReaper:
 
     Catches pods leaked by Portal 504 timeouts by matching label user^=stress-u,
     tracked HTTP 302 sessionIDs, or pods created after the baseline snapshot.
+
+    Attributes:
+        cluster: Cluster client used to issue kubectl and SSH cleanup commands.
+        pf_mgr: Port-forward manager stopped on final teardown.
     """
 
     def __init__(self, cluster: ClusterClient, pf_mgr: PortForwardManager):
+        """Snapshot baseline interactive pods and prepare the cleanup reaper.
+
+        Args:
+            cluster: Cluster client for kubectl and SSH operations.
+            pf_mgr: Port-forward manager associated with this run.
+        """
         self.cluster = cluster
         self.pf_mgr = pf_mgr
         self._lock = threading.Lock()
@@ -249,11 +342,26 @@ class CleanupReaper:
         return {line.strip() for line in res.stdout.splitlines() if line.strip()}
 
     def register_session(self, session_id: str) -> None:
+        """Record a launched session ID so its resources are reaped on cleanup.
+
+        Args:
+            session_id: Non-empty interactive session identifier to track.
+        """
         if session_id:
             with self._lock:
                 self._tracked_sessions.add(session_id)
 
     def reap_stress_resources(self, stop_port_forwards: bool = False) -> dict[str, Any]:
+        """Delete stress workload pods, services, ingresses, Traefik files, jobs, and scratch data.
+
+        Args:
+            stop_port_forwards: When ``True``, skips waiting for pod termination and
+                stops all managed port-forward subprocesses at the end.
+
+        Returns:
+            Dictionary summarizing counts of deleted Kubernetes resources, removed
+            Traefik dynamic route files, Slurm cancellation status, and scratch cleanup.
+        """
         with self._lock:
             summary: dict[str, Any] = {
                 "pods_deleted": 0,

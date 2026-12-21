@@ -18,6 +18,16 @@ pytestmark = pytest.mark.unit
 def _cp(
     returncode: int = 0, stdout: str = "", stderr: str = ""
 ) -> subprocess.CompletedProcess[str]:
+    """Create a synthetic kubectl CompletedProcess result.
+
+    Args:
+        returncode: Process exit status code.
+        stdout: Captured standard output text.
+        stderr: Captured standard error text.
+
+    Returns:
+        CompletedProcess instance with `args=["kubectl"]`.
+    """
     return subprocess.CompletedProcess(
         args=["kubectl"], returncode=returncode, stdout=stdout, stderr=stderr
     )
@@ -39,6 +49,7 @@ class FakeClusterClient:
 
 class TestSlurmBatchSaturation:
     def test_squeue_nonzero_never_falsely_completes(self) -> None:
+        """Verify non-zero squeue/sacct calls keep jobs unknown instead of marking complete."""
         def handler(args: list[str]) -> subprocess.CompletedProcess[str]:
             cmd = " ".join(args)
             if "batch-cpu" in cmd:
@@ -72,6 +83,7 @@ class TestSlurmBatchSaturation:
         assert len(res["sacct_errors"]) >= 1
 
     def test_timeout_reports_partial_completion_and_distinguishes_failed(self) -> None:
+        """Verify drain timeout preserves partial completion counts and separates failed states."""
         def handler(args: list[str]) -> subprocess.CompletedProcess[str]:
             cmd = " ".join(args)
             if "batch-cpu" in cmd:
@@ -119,6 +131,7 @@ class TestSlurmBatchSaturation:
         assert res["states"]["CANCELLED"] == 1
 
     def test_partial_sbatch_failure_captures_emitted_job_ids(self) -> None:
+        """Verify partial sbatch failures still track emitted job IDs and record errors."""
         def handler(args: list[str]) -> subprocess.CompletedProcess[str]:
             cmd = " ".join(args)
             if "batch-cpu" in cmd:
@@ -147,6 +160,7 @@ class TestSlurmBatchSaturation:
 
 class TestVLLMProbesAndCLI:
     def test_probe_vllm_uses_distinct_prompts_and_configured_params(self) -> None:
+        """Verify vLLM contention probes send distinct prompts with configured parameters."""
         captured_vllm_payloads: list[dict[str, Any]] = []
         status_cycle = iter([200, 429, 502, 200])
 
@@ -193,6 +207,7 @@ class TestVLLMProbesAndCLI:
         assert vllm_res["other_errors"] == 0
 
     def test_dry_run_report_records_new_cli_flags_and_scales_when_zero(self) -> None:
+        """Verify dry-run reporting records CLI flags and scales CPU tasks when count is zero."""
         cfg = cli.parse_args(
             [
                 "--dry-run",

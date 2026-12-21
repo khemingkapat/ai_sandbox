@@ -20,6 +20,17 @@ from .config import (
 
 
 def discover_lab(portal_host: str, portal_port: int, jwt_secret: bytes) -> str:
+    """Discover the first available lab notebook via ``GET /api/labs``.
+
+    Args:
+        portal_host: Hostname or IP address serving the Portal HTTP API.
+        portal_port: TCP port serving the Portal HTTP API.
+        jwt_secret: Shared HS256 signing secret used to mint a probe JWT.
+
+    Returns:
+        Relative path of the first discovered lab, or ``DEFAULT_FALLBACK_LAB``
+        if discovery fails or returns no labs.
+    """
     token = make_unified_student_jwt(f"{STRESS_USER_PREFIX}00", jwt_secret)
     status, _, raw, _ = http_request(
         portal_host,
@@ -55,6 +66,20 @@ def run_interactive_storm(
     pollution while exercising slurm-bridge-scheduler, Burstable QoS, and Traefik dynamic
     routing. Polls each session's proxied Jupyter /api endpoint up to 35s, classifying
     readiness within Portal's 20s /launch SLO (http_302_equiv) vs >20s (http_504_equiv).
+
+    Args:
+        n_users: Number of concurrent interactive session launches to attempt.
+        portal_host: Hostname or IP address serving the Portal HTTP API.
+        portal_port: TCP port serving the Portal HTTP API.
+        lab_path: Target lab notebook path associated with the stress step.
+        jwt_secret: Shared HS256 signing secret used to mint student JWTs.
+        cluster: Cluster client for pod inspection and micro-workload exec probes.
+        reaper: Cleanup reaper used to register launched session IDs.
+
+    Returns:
+        Summary dictionary containing HTTP status counts, failure percentage,
+        readiness latency percentiles, pod placement distribution, placement
+        violations, and NFS micro-workload metrics.
     """
     submit_payload = json.dumps({"app_id": "jupyterlab"}).encode("utf-8")
 

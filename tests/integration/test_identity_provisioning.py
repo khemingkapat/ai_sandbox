@@ -16,6 +16,7 @@ _SLURMRESTD_PING_URL = "http://slurm-restapi:6820/slurm/v0.0.42/ping"
 
 
 def test_postgres_statefulset_ready(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
+    """Verify the mlflow-postgres StatefulSet reports at least one ready replica."""
     sts = kube.get_json("statefulset", "mlflow-postgres", namespace=cluster_cfg.services_ns)
     ready = int((sts.get("status") or {}).get("readyReplicas") or 0)
     assert ready >= 1, f"Expected >= 1 ready mlflow-postgres replica, got {ready}"
@@ -26,6 +27,7 @@ def test_postgres_network_policy_allows_portal(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify allow-postgres-internal permits access from the Portal namespace or pod."""
     netpol = kube.get_json(
         "netpol",
         "allow-postgres-internal",
@@ -41,6 +43,7 @@ def test_portal_deployment_configures_database_url(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify deploy/hpc-portal configures a non-empty DATABASE_URL env var or secret ref."""
     deploy = kube.get_json("deploy", "hpc-portal", namespace=cluster_cfg.slurm_ns)
     containers = ((deploy.get("spec") or {}).get("template") or {}).get("spec", {}).get(
         "containers"
@@ -56,6 +59,7 @@ def test_portal_deployment_configures_database_url(
 
 
 def test_shared_extrausers_passwd_exists(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
+    """Verify the shared libnss-extrausers passwd file exists on persistent storage."""
     proc = kube.exec(
         "deploy/hpc-portal",
         ["test", "-f", _EXTRAUSERS_PASSWD],
@@ -70,6 +74,7 @@ def test_baseline_user_preserved_in_extrausers(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify baseline user1 (UID 1001) remains present in the shared extrausers passwd."""
     proc = kube.exec(
         "deploy/hpc-portal",
         ["grep", "-c", "^user1:x:1001:", _EXTRAUSERS_PASSWD],
@@ -85,6 +90,7 @@ def test_slurmrestd_ping_authenticated_from_portal(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify Portal can authenticate to slurmrestd with a Slurm JWT and receive UP."""
     token_proc = kube.exec(
         "slurm-controller-0",
         ["scontrol", "token", "username=root"],

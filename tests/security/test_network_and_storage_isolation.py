@@ -27,6 +27,15 @@ def _apply_probe_pod(
     component: str,
     command: list[str],
 ) -> None:
+    """Apply a minimal unprivileged busybox probe pod manifest to the cluster.
+
+    Args:
+        kube: Kubernetes CLI client.
+        name: Pod metadata name.
+        namespace: Target namespace.
+        component: Value for the `app.kubernetes.io/component` label.
+        command: Container entrypoint command and arguments.
+    """
     manifest = {
         "apiVersion": "v1",
         "kind": "Pod",
@@ -70,6 +79,14 @@ def _wait_pod_ready(
     namespace: str,
     timeout_sec: int = 60,
 ) -> None:
+    """Wait until a pod satisfies the Ready condition.
+
+    Args:
+        kube: Kubernetes CLI client.
+        name: Pod metadata name.
+        namespace: Target namespace.
+        timeout_sec: Maximum wait duration in seconds.
+    """
     kube.run(
         [
             "wait",
@@ -86,7 +103,15 @@ def _wait_pod_ready(
 
 @pytest.fixture
 def workload_probe_pod(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
-    """Spawn a short-lived unprivileged probe pod in the workload namespace."""
+    """Spawn a short-lived unprivileged probe pod in the workload namespace.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Yields:
+        Name of the Ready probe pod in the workload namespace.
+    """
     name = f"sec-probe-{uuid.uuid4().hex[:8]}"
     try:
         _apply_probe_pod(
@@ -111,6 +136,7 @@ def test_portal_service_account_cannot_read_nodes_or_secrets(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify portal-sa RBAC denies listing or reading nodes and secrets."""
     sa = f"system:serviceaccount:{cluster_cfg.slurm_ns}:portal-sa"
 
     can_get_nodes = kube.run(
@@ -136,6 +162,7 @@ def test_workload_pod_omits_service_account_token(
     cluster_cfg: ClusterConfig,
     workload_probe_pod: str,
 ) -> None:
+    """Verify workload pods do not mount a Kubernetes ServiceAccount token."""
     proc = kube.exec(
         workload_probe_pod,
         ["test", "-d", "/var/run/secrets/kubernetes.io/serviceaccount"],
@@ -157,6 +184,7 @@ def test_workload_pod_blocked_from_mariadb(
     cluster_cfg: ClusterConfig,
     workload_probe_pod: str,
 ) -> None:
+    """Verify workload pods are blocked from opening TCP connections to MariaDB:3306."""
     mariadb_host = f"mariadb.{cluster_cfg.slurm_ns}.svc.cluster.local"
     proc = kube.exec(
         workload_probe_pod,
@@ -173,6 +201,7 @@ def test_inter_tenant_lateral_tcp_blocked(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify NetworkPolicies block direct lateral TCP traffic between tenant pods."""
     suffix = uuid.uuid4().hex[:8]
     tenant_a = f"tenant-a-{suffix}"
     tenant_b = f"tenant-b-{suffix}"
@@ -222,6 +251,7 @@ def test_traefik_redirects_http_to_https(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify Traefik redirects plain HTTP requests on port 80 to HTTPS."""
     with (
         kube.port_forward("svc/portal", 80, namespace=cluster_cfg.slurm_ns) as http_url,
         httpx.Client(base_url=http_url, follow_redirects=False, timeout=10.0) as client,
@@ -237,6 +267,7 @@ def test_traefik_sets_security_headers_on_https(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify Traefik emits nosniff and sameorigin security headers on HTTPS."""
     with kube.port_forward("svc/portal", 443, namespace=cluster_cfg.slurm_ns) as raw_url:
         https_url = raw_url.replace("http://", "https://", 1)
         with httpx.Client(

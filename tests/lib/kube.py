@@ -17,19 +17,7 @@ _PORT_FORWARD_RE = re.compile(r"Forwarding from 127\.0\.0\.1:(\d+)\s+->")
 
 
 class CommandRunner(Protocol):
-    """Minimal subprocess protocol so KubeClient can be unit-tested cleanly."""
-
-    def run(
-        self,
-        cmd: Sequence[str],
-        *,
-        env: dict[str, str] | None = None,
-        timeout: float | None = None,
-    ) -> subprocess.CompletedProcess[str]: ...
-
-
-class SubprocessRunner:
-    """Default production CommandRunner backed by subprocess.run."""
+    """Minimal subprocess protocol so ``KubeClient`` can be unit-tested cleanly."""
 
     def run(
         self,
@@ -38,6 +26,39 @@ class SubprocessRunner:
         env: dict[str, str] | None = None,
         timeout: float | None = None,
     ) -> subprocess.CompletedProcess[str]:
+        """Execute a command and return the completed process result.
+
+        Args:
+            cmd: Command and arguments to execute.
+            env: Optional environment variable mapping for the subprocess.
+            timeout: Optional timeout in seconds before aborting the command.
+
+        Returns:
+            Completed subprocess result containing exit code, stdout, and stderr.
+        """
+        ...
+
+
+class SubprocessRunner:
+    """Default production ``CommandRunner`` backed by ``subprocess.run``."""
+
+    def run(
+        self,
+        cmd: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Run a subprocess command and capture text output.
+
+        Args:
+            cmd: Command and arguments to execute.
+            env: Optional environment variable mapping for the subprocess.
+            timeout: Optional timeout in seconds before raising ``TimeoutExpired``.
+
+        Returns:
+            Completed subprocess result with captured stdout and stderr.
+        """
         return subprocess.run(
             list(cmd),
             env=env,
@@ -49,7 +70,7 @@ class SubprocessRunner:
 
 
 class KubeClient:
-    """Thin, typed wrapper around kubectl."""
+    """Thin, typed wrapper around ``kubectl``."""
 
     def __init__(
         self,
@@ -58,6 +79,13 @@ class KubeClient:
         runner: CommandRunner | None = None,
         kubectl_bin: str = "kubectl",
     ) -> None:
+        """Initialize a ``KubeClient``.
+
+        Args:
+            kubeconfig: Optional path passed via ``KUBECONFIG`` to subprocesses.
+            runner: Optional command runner implementation for dependency injection.
+            kubectl_bin: Path or binary name for ``kubectl``.
+        """
         self._kubeconfig = kubeconfig
         self._runner: CommandRunner = runner or SubprocessRunner()
         self._kubectl = kubectl_bin
@@ -78,6 +106,19 @@ class KubeClient:
         timeout: float = 30.0,
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
+        """Run a ``kubectl`` subcommand.
+
+        Args:
+            args: Arguments appended after the ``kubectl`` binary name.
+            timeout: Command timeout in seconds.
+            check: If True, raise ``RuntimeError`` on non-zero exit status.
+
+        Returns:
+            Completed subprocess result.
+
+        Raises:
+            RuntimeError: If ``check`` is True and the command exits non-zero.
+        """
         cmd = [*self._base_cmd(), *args]
         proc = self._runner.run(cmd, env=self._env(), timeout=timeout)
         if check and proc.returncode != 0:
@@ -88,6 +129,14 @@ class KubeClient:
         return proc
 
     def is_reachable(self, *, timeout: float = 5.0) -> bool:
+        """Check whether the target Kubernetes API server is reachable.
+
+        Args:
+            timeout: Subprocess timeout in seconds.
+
+        Returns:
+            True if ``kubectl get nodes`` succeeds, otherwise False.
+        """
         try:
             proc = self.run(["get", "nodes", "--request-timeout=5s"], timeout=timeout, check=False)
             return proc.returncode == 0
@@ -103,6 +152,21 @@ class KubeClient:
         label_selector: str | None = None,
         timeout: float = 15.0,
     ) -> dict[str, Any]:
+        """Fetch one or more Kubernetes resources as decoded JSON.
+
+        Args:
+            resource: Kubernetes resource type (e.g., ``'pod'``, ``'nodes'``).
+            name: Optional specific resource name.
+            namespace: Optional namespace filter.
+            label_selector: Optional label selector expression (``-l``).
+            timeout: Command timeout in seconds.
+
+        Returns:
+            Parsed JSON object returned by ``kubectl get -o json``.
+
+        Raises:
+            RuntimeError: If the underlying ``kubectl`` command fails.
+        """
         args = ["get", resource]
         if name:
             args.append(name)
@@ -124,6 +188,22 @@ class KubeClient:
         timeout: float = 30.0,
         check: bool = True,
     ) -> subprocess.CompletedProcess[str]:
+        """Execute a command inside a running pod container.
+
+        Args:
+            target: Target pod or workload reference (e.g., ``'pod-name'``).
+            command: Command and arguments to run inside the container.
+            namespace: Namespace hosting the target pod.
+            container: Optional container name when the pod has multiple containers.
+            timeout: Command timeout in seconds.
+            check: If True, raise ``RuntimeError`` on non-zero exit status.
+
+        Returns:
+            Completed subprocess result from ``kubectl exec``.
+
+        Raises:
+            RuntimeError: If ``check`` is True and the command exits non-zero.
+        """
         args = ["exec", "-n", namespace, target]
         if container:
             args.extend(["-c", container])
@@ -141,6 +221,16 @@ class KubeClient:
         wait: bool = False,
         timeout: float = 30.0,
     ) -> None:
+        """Delete a namespaced Kubernetes resource.
+
+        Args:
+            resource: Kubernetes resource type (e.g., ``'pod'``, ``'svc'``).
+            name: Name of the resource to delete.
+            namespace: Namespace containing the resource.
+            ignore_not_found: If True, pass ``--ignore-not-found=true``.
+            wait: If False, pass ``--wait=false`` to return immediately.
+            timeout: Command timeout in seconds.
+        """
         args = ["delete", resource, name, "-n", namespace]
         if ignore_not_found:
             args.append("--ignore-not-found=true")
@@ -167,7 +257,21 @@ class KubeClient:
         namespace: str,
         startup_timeout: float = 10.0,
     ) -> Iterator[str]:
-        """Forward an ephemeral local port to a cluster resource and tear it down on exit."""
+        """Forward an ephemeral local port to a cluster resource and tear it down on exit.
+
+        Args:
+            target: Target resource reference (e.g., ``'deploy/hpc-portal'``).
+            remote_port: Port exposed by the remote resource.
+            namespace: Namespace hosting ``target``.
+            startup_timeout: Seconds to wait for ``kubectl`` to report the bound port.
+
+        Yields:
+            Local HTTP base URL (``http://127.0.0.1:<port>``) for the active forward.
+
+        Raises:
+            RuntimeError: If ``kubectl port-forward`` exits before binding a port.
+            TimeoutError: If no local port is reported before ``startup_timeout``.
+        """
         cmd = [
             *self._base_cmd(),
             "port-forward",

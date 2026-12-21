@@ -33,7 +33,15 @@ REQUIRED_STORAGE_ENV_VARS = (
 
 @pytest.fixture
 def scratch_probe_file(kube: KubeClient, cluster_cfg: ClusterConfig) -> Iterator[str]:
-    """Create a unique scratch file owned by UID/GID 1001 and remove it on teardown."""
+    """Create a unique scratch file owned by UID/GID 1001 and remove it on teardown.
+
+    Args:
+        kube: Kubernetes CLI client.
+        cluster_cfg: Active cluster configuration.
+
+    Yields:
+        Absolute path to the temporary probe file under `/mnt/storage/scratch`.
+    """
     probe_dir = f"{STORAGE_ROOT}/scratch/probe-{uuid.uuid4().hex[:8]}"
     probe_file = f"{probe_dir}/temp_data.bin"
     try:
@@ -82,6 +90,7 @@ def test_storage_directory_permissions(
     relpath: str,
     expected_mode: str,
 ) -> None:
+    """Verify shared storage directories enforce the expected POSIX permission modes."""
     path = f"{STORAGE_ROOT}/{relpath}"
     proc = kube.exec(
         SLURMD_POD,
@@ -105,6 +114,7 @@ def test_central_model_fixture_present_and_tamper_proof(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify the central model fixture exists and unprivileged users cannot write models."""
     exists = kube.exec(
         SLURMD_POD,
         ["test", "-f", MODEL_FIXTURE],
@@ -140,6 +150,7 @@ def test_curated_dataset_accessible_and_kaggle_token_isolated(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify curated datasets exist while project Kaggle tokens remain unreadable."""
     dataset = kube.exec(
         SLURMD_POD,
         ["test", "-f", DATASET_FIXTURE],
@@ -171,6 +182,7 @@ def test_scratch_sticky_bit_prevents_cross_user_deletion(
     cluster_cfg: ClusterConfig,
     scratch_probe_file: str,
 ) -> None:
+    """Verify the scratch sticky bit blocks unprivileged users from deleting others' files."""
     delete_attempt = kube.exec(
         SLURMD_POD,
         ["su", "-s", "/bin/sh", "-c", f"rm -f '{scratch_probe_file}'", "nobody"],
@@ -198,6 +210,7 @@ def test_clean_scratch_script_dry_run(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify clean-scratch.sh completes successfully in --dry-run mode."""
     script_path = cluster_cfg.repo_root / "scripts" / "clean-scratch.sh"
     script_content = script_path.read_text(encoding="utf-8")
     proc = kube.exec(
@@ -222,6 +235,7 @@ def test_portal_injects_required_storage_env_vars(
     cluster_cfg: ClusterConfig,
     relative_source: str,
 ) -> None:
+    """Verify Portal source files inject all required shared-storage environment variables."""
     source_path = cluster_cfg.repo_root / relative_source
     source_text = source_path.read_text(encoding="utf-8")
     missing = [var for var in REQUIRED_STORAGE_ENV_VARS if var not in source_text]
@@ -232,6 +246,7 @@ def test_audit_storage_script_completes_cleanly(
     kube: KubeClient,
     cluster_cfg: ClusterConfig,
 ) -> None:
+    """Verify audit-storage.sh exits zero and reports completion."""
     script_path = cluster_cfg.repo_root / "scripts" / "audit-storage.sh"
     script_content = script_path.read_text(encoding="utf-8")
     proc = kube.exec(

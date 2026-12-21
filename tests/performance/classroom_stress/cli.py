@@ -31,6 +31,17 @@ from .telemetry import TelemetrySampler
 
 
 def parse_args(argv: list[str] | None = None) -> HarnessConfig:
+    """Parse CLI flags into a validated ``HarnessConfig`` instance.
+
+    Args:
+        argv: Optional list of command-line arguments. Defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Validated ``HarnessConfig`` built from parsed arguments.
+
+    Raises:
+        SystemExit: If ``--help`` is passed or any argument fails validation.
+    """
     parser = argparse.ArgumentParser(
         description="AI Sandbox Classroom Step-Load Stress-Test Harness"
     )
@@ -167,6 +178,19 @@ def parse_args(argv: list[str] | None = None) -> HarnessConfig:
 
 
 def main(argv: list[str] | None = None) -> int:
+    """Run the classroom step-load stress-test harness CLI.
+
+    In live mode, establishes port-forwards, starts background telemetry, executes
+    each concurrency step concurrently across interactive sessions, Slurm batch
+    jobs, and central AI services, enforces abort guardrails, reaps all stress
+    resources on exit or signal, and writes JSON/Markdown outputs.
+
+    Args:
+        argv: Optional list of command-line arguments. Defaults to ``sys.argv[1:]``.
+
+    Returns:
+        Process exit code (``0`` on normal completion, including dry-run mode).
+    """
     cfg = parse_args(argv)
 
     if cfg.dry_run:

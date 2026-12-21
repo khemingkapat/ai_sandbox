@@ -26,13 +26,27 @@ _MEMORY_TO_GI: dict[str, Decimal] = {
 
 
 def load_yaml_docs(path: Path) -> list[dict[str, Any]]:
-    """Load all non-empty YAML mapping documents from a manifest file."""
+    """Load all non-empty YAML mapping documents from a manifest file.
+
+    Args:
+        path: Path to the multi-document YAML manifest.
+
+    Returns:
+        List of parsed Kubernetes manifest dictionaries.
+    """
     with path.open("r", encoding="utf-8") as fh:
         return [doc for doc in yaml.safe_load_all(fh) if isinstance(doc, dict)]
 
 
 def parse_k8s_memory_gi(val: object) -> Decimal | None:
-    """Convert a Kubernetes memory quantity (e.g. '2Gi', '512Mi') into GiB."""
+    """Convert a Kubernetes memory quantity into GiB.
+
+    Args:
+        val: Raw quantity value (e.g., ``'2Gi'``, ``'512Mi'``, ``'1Ti'``).
+
+    Returns:
+        Decimal value in GiB, or None if ``val`` is None or unparseable.
+    """
     if val is None:
         return None
     match = _MEMORY_RE.fullmatch(str(val).strip())
@@ -44,7 +58,15 @@ def parse_k8s_memory_gi(val: object) -> Decimal | None:
 
 
 def extract_flag_value(args: Sequence[object] | None, flag: str) -> str | None:
-    """Extract a CLI flag value from ['--flag', 'val'] or ['--flag=val']."""
+    """Extract a CLI flag value from ``['--flag', 'val']`` or ``['--flag=val']``.
+
+    Args:
+        args: Container command/args list to inspect.
+        flag: Exact flag name including leading dashes.
+
+    Returns:
+        String value associated with ``flag``, or None if not present.
+    """
     if not args:
         return None
     items = [str(a) for a in args]
@@ -65,7 +87,18 @@ def has_exact_toleration(
     value: str,
     effect: str,
 ) -> bool:
-    """Return True if tolerations contains an exact matching entry."""
+    """Check whether a Pod tolerations list contains an exact matching entry.
+
+    Args:
+        tolerations: List of toleration dicts from a Pod spec.
+        key: Expected toleration key.
+        operator: Expected toleration operator (e.g., ``'Equal'``).
+        value: Expected toleration value.
+        effect: Expected taint effect (e.g., ``'NoExecute'``).
+
+    Returns:
+        True if an entry matches all four fields exactly, otherwise False.
+    """
     for entry in tolerations or []:
         if (
             entry.get("key") == key

@@ -17,7 +17,15 @@ DEFAULT_VLLM_DEPLOYMENTS = ("vllm-fast", "vllm-smart")
 
 
 def parse_gpu_count(node: dict[str, Any], *, field: str = "allocatable") -> int:
-    """Return integer `nvidia.com/gpu` count from a Node's status field."""
+    """Return integer ``nvidia.com/gpu`` count from a Node's status field.
+
+    Args:
+        node: Parsed Kubernetes Node manifest dictionary.
+        field: Node ``status`` sub-field to inspect (e.g., ``'allocatable'``, ``'capacity'``).
+
+    Returns:
+        Integer GPU count, or ``0`` if missing or unparseable.
+    """
     raw = node.get("status", {}).get(field, {}).get("nvidia.com/gpu", "0")
     try:
         return int(str(raw).strip())
@@ -31,7 +39,16 @@ def should_run_gpu_split(
     *,
     gpu_maintenance: bool,
 ) -> tuple[bool, str]:
-    """Decide whether dual-GPU split provenance checks should execute."""
+    """Decide whether dual-GPU split provenance checks should execute.
+
+    Args:
+        inference_gpus: Allocatable GPU count reported on the inference node.
+        compute_gpus: Allocatable GPU count reported on the compute node.
+        gpu_maintenance: Whether GPU maintenance mode is currently enabled.
+
+    Returns:
+        Tuple of ``(should_run, reason)`` explaining the decision.
+    """
     if gpu_maintenance:
         return False, "CLUSTER_GPU_MAINTENANCE is enabled"
     if inference_gpus < 1:
@@ -42,7 +59,14 @@ def should_run_gpu_split(
 
 
 def is_node_ready(node: dict[str, Any]) -> bool:
-    """Return True when a Node reports condition Ready=True."""
+    """Return True when a Node reports condition ``Ready=True``.
+
+    Args:
+        node: Parsed Kubernetes Node manifest dictionary.
+
+    Returns:
+        True if a condition with ``type == 'Ready'`` has ``status == 'True'``.
+    """
     conditions = node.get("status", {}).get("conditions", [])
     return any(
         cond.get("type") == "Ready" and str(cond.get("status")) == "True"
@@ -57,7 +81,17 @@ def validate_node_labels(
     expected_model: str,
     expected_accelerator: str = "nvidia-gpu",
 ) -> list[str]:
-    """Validate Ready status and required GPU scheduling labels on a Node."""
+    """Validate Ready status and required GPU scheduling labels on a Node.
+
+    Args:
+        node: Parsed Kubernetes Node manifest dictionary.
+        expected_role: Expected value for the ``gpu-role`` label.
+        expected_model: Expected value for the ``gpu-model`` label.
+        expected_accelerator: Expected value for the ``accelerator`` label.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     name = node.get("metadata", {}).get("name", "<unknown>")
     labels = node.get("metadata", {}).get("labels", {})
     errors: list[str] = []
@@ -85,7 +119,17 @@ def validate_node_gpu_capacity(
     exact_gpus: int | None = None,
     field: str = "allocatable",
 ) -> list[str]:
-    """Validate `nvidia.com/gpu` capacity or allocatable count on a Node."""
+    """Validate ``nvidia.com/gpu`` capacity or allocatable count on a Node.
+
+    Args:
+        node: Parsed Kubernetes Node manifest dictionary.
+        min_gpus: Minimum expected GPU count when ``exact_gpus`` is None.
+        exact_gpus: Exact expected GPU count when provided.
+        field: Node ``status`` sub-field to inspect (e.g., ``'allocatable'``, ``'capacity'``).
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     name = node.get("metadata", {}).get("name", "<unknown>")
     count = parse_gpu_count(node, field=field)
     if exact_gpus is not None and count != exact_gpus:
@@ -103,7 +147,18 @@ def validate_disjoint_device_plugins(
     inference_label: str = INFERENCE_PLUGIN_LABEL,
     compute_label: str = COMPUTE_PLUGIN_LABEL,
 ) -> list[str]:
-    """Ensure inference and compute NVIDIA device plugins never overlap nodes."""
+    """Ensure inference and compute NVIDIA device plugins never overlap nodes.
+
+    Args:
+        pods: Sequence of parsed Kubernetes Pod manifest dictionaries.
+        inference_node: Expected node name for the inference device plugin.
+        compute_node: Expected node name for the compute device plugin.
+        inference_label: Value of the ``name`` label matching inference plugin pods.
+        compute_label: Value of the ``name`` label matching compute plugin pods.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     errors: list[str] = []
     specs = (
         (inference_label, inference_node, compute_node),
@@ -143,7 +198,17 @@ def validate_slurmd_gpu_worker(
     expected_node: str = COMPUTE_NODE,
     expected_mem_limit: str = EXPECTED_SLURMD_MEM_LIMIT,
 ) -> list[str]:
-    """Validate slurmd GPU worker placement, readiness, 12Gi cap, and no external-node label."""
+    """Validate ``slurmd`` GPU worker placement, readiness, memory cap, and node labels.
+
+    Args:
+        pod: Parsed Pod manifest for the GPU ``slurmd`` worker.
+        node: Parsed Node manifest for the compute node.
+        expected_node: Node name where the GPU worker must be scheduled.
+        expected_mem_limit: Expected memory limit on the ``slurmd`` container.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     errors: list[str] = []
     node_name = pod.get("spec", {}).get("nodeName")
     if node_name != expected_node:
@@ -185,7 +250,16 @@ def validate_slurm_gpu_registration(
     expected_node: str = "slurmd-gpu-0",
     expected_gres: str = "gpu:1",
 ) -> list[str]:
-    """Ensure batch-gpu registers exactly one Slurm node with no double-registration."""
+    """Ensure ``batch-gpu`` registers exactly one Slurm node with no double-registration.
+
+    Args:
+        sinfo_nodes: Parsed ``SinfoNode`` entries for the GPU partition.
+        expected_node: Expected Slurm node name.
+        expected_gres: Substring expected inside the node's GRES field.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     if len(sinfo_nodes) != 1:
         return [
             f"expected exactly 1 batch-gpu sinfo entry ({expected_node}|{expected_gres}), "
@@ -208,7 +282,18 @@ def validate_vllm_placement(
     inference_node: str = INFERENCE_NODE,
     compute_node: str = COMPUTE_NODE,
 ) -> list[str]:
-    """Ensure all vLLM deployments are pinned to the inference node and off the compute node."""
+    """Ensure all vLLM deployments are pinned to the inference node and off the compute node.
+
+    Args:
+        deployments: Sequence of parsed Deployment manifests to inspect.
+        pods: Sequence of parsed Pod manifests to inspect.
+        expected_deployments: Deployment names that must pin to ``inference_node``.
+        inference_node: Node name reserved for inference workloads.
+        compute_node: Node name forbidden for vLLM pods.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     errors: list[str] = []
     by_name = {dep.get("metadata", {}).get("name"): dep for dep in deployments}
     for dep_name in expected_deployments:
@@ -247,7 +332,17 @@ def validate_distinct_gpu_uuids(
     compute_uuid: str,
     compute_model: str,
 ) -> list[str]:
-    """Verify inference and compute workloads executed on distinct, expected physical GPUs."""
+    """Verify inference and compute workloads executed on distinct, expected physical GPUs.
+
+    Args:
+        inference_uuid: Physical GPU UUID reported by the inference workload.
+        inference_model: GPU model name reported by the inference workload.
+        compute_uuid: Physical GPU UUID reported by the compute workload.
+        compute_model: GPU model name reported by the compute workload.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     errors: list[str] = []
     if not inference_uuid:
         errors.append("inference GPU UUID is empty")
@@ -267,7 +362,15 @@ def validate_pending_reason_sequence(
     *,
     required_checks: int = 3,
 ) -> list[str]:
-    """Validate that a queued second GPU job stays PENDING (Resources) after transient None."""
+    """Validate that a queued second GPU job stays ``PENDING (Resources)`` after transient ``None``.
+
+    Args:
+        observations: Ordered ``SqueueJob`` snapshots recorded for the queued job.
+        required_checks: Minimum number of consecutive steady ``PENDING (Resources)`` checks.
+
+    Returns:
+        List of human-readable validation error messages (empty when valid).
+    """
     if not observations:
         return ["no squeue observations recorded for second GPU job"]
 

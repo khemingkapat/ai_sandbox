@@ -106,6 +106,15 @@ print("STUDENT_GOLDEN_PATH_OK")
 
 
 def _mint_student_token(kube: KubeClient, slurm_ns: str) -> str:
+    """Mint an HS256 inference JWT for `user1` using the cluster JWT secret.
+
+    Args:
+        kube: Kubernetes CLI client.
+        slurm_ns: Namespace containing `secret/slurm-auth-jwt`.
+
+    Returns:
+        Signed HS256 JWT token string.
+    """
     proc = kube.run(
         ["get", "secret", "slurm-auth-jwt", "-n", slurm_ns, "-o", r"jsonpath={.data.jwt\.key}"],
         check=False,
@@ -132,6 +141,19 @@ def _build_probe_manifest(
     smoke_json: str,
     collab_txt: str,
 ) -> str:
+    """Render the YAML manifest for the student golden-path probe pod.
+
+    Args:
+        pod_name: Name for the ephemeral probe pod.
+        workload_ns: Namespace hosting student workloads.
+        run_id: Unique identifier for isolating run artifacts.
+        token: Signed inference JWT injected into the container.
+        smoke_json: Output path for the smoke verification JSON file.
+        collab_txt: Output path for the collaboration permissions test file.
+
+    Returns:
+        YAML manifest string ready for `kubectl apply -f -`.
+    """
     script_json = json.dumps(_STUDENT_PROBE_SCRIPT)
     return f"""apiVersion: v1
 kind: Pod
@@ -199,6 +221,12 @@ spec:
 
 
 def _apply_manifest(kubeconfig: str | None, manifest: str) -> None:
+    """Apply a YAML manifest via `kubectl apply -f -`.
+
+    Args:
+        kubeconfig: Optional kubeconfig path override.
+        manifest: Raw YAML manifest text sent on stdin.
+    """
     import os
 
     env = dict(os.environ)
@@ -220,6 +248,14 @@ def _apply_manifest(kubeconfig: str | None, manifest: str) -> None:
 def _wait_for_pod_succeeded(
     kube: KubeClient, namespace: str, pod_name: str, timeout: float = 90.0
 ) -> None:
+    """Poll until a pod reaches Succeeded, failing with logs on Failed or timeout.
+
+    Args:
+        kube: Kubernetes CLI client.
+        namespace: Target namespace.
+        pod_name: Pod metadata name.
+        timeout: Maximum wait duration in seconds.
+    """
     deadline = time.monotonic() + timeout
     phase = "Unknown"
     while time.monotonic() < deadline:
@@ -236,6 +272,7 @@ def _wait_for_pod_succeeded(
 
 
 def test_student_golden_path_end_to_end(kube: KubeClient, cluster_cfg: ClusterConfig) -> None:
+    """Verify the full student workflow from VFS isolation through inference, MLflow, and GPU."""
     if cluster_cfg.gpu_maintenance:
         pytest.skip("CLUSTER_GPU_MAINTENANCE=true — central inference unavailable for golden path.")
 
