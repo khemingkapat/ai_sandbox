@@ -1,6 +1,7 @@
-"""Stage 1 offline manifest contract tests for WP09-B (Wave 1 dual-vLLM & Wave 2 LiteLLM).
+"""Stage 1 offline manifest contract tests for dual-model vLLM and LiteLLM gateway.
 
-Replaces scripts/test-wp09b-wave1.sh and scripts/test-wp09b-wave2.sh.
+Covers L40 dual-vLLM scheduling/VRAM/memory budgets, LiteLLM routing and secret
+references, internal NetworkPolicies, and Traefik /v1 IP rate-limiting.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ SECRET_ENV_NAMES = {
 
 
 # ---------------------------------------------------------------------------
-# Wave 1: Dual-Model vLLM on L40 (k8s/vllm-deployment.yaml)
+# Dual-Model vLLM on L40 (k8s/vllm-deployment.yaml)
 # ---------------------------------------------------------------------------
 
 
@@ -199,7 +200,7 @@ def test_vllm_services_expose_expected_ports_and_match_pod_labels(
 
 
 # ---------------------------------------------------------------------------
-# Wave 2: LiteLLM Gateway, Postgres, NetworkPolicies & Traefik Security
+# LiteLLM Gateway, Postgres, NetworkPolicies & Traefik Security
 # ---------------------------------------------------------------------------
 
 
@@ -280,7 +281,7 @@ def test_litellm_configmap_routes_both_models(repo_root: Path) -> None:
         ),
     ],
 )
-def test_wp09b_network_policies_restrict_ports_and_selectors(
+def test_llm_gateway_network_policies_restrict_ports_and_selectors(
     repo_root: Path,
     rel_path: str,
     expected_ports: set[str],

@@ -1,7 +1,4 @@
-"""Stage 2 live integration & security tests for Portal Unified JWT auth and One-Click Labs.
-
-Replaces scripts/verify-unified-jwt.sh and scripts/verify-lab-launcher.sh.
-"""
+"""Stage 2 live integration & security tests for Portal Unified JWT auth and One-Click Labs."""
 
 from __future__ import annotations
 
@@ -26,7 +23,7 @@ _SESSION_LOC_RE = re.compile(
 
 
 # ---------------------------------------------------------------------------
-# Cluster Readiness & Auth Contracts (WP12-A)
+# Cluster Readiness & Unified JWT Auth Contracts
 # ---------------------------------------------------------------------------
 
 
@@ -66,7 +63,7 @@ def test_admin_status_denies_unauthenticated_request(portal_http: httpx.Client) 
 
 
 # ---------------------------------------------------------------------------
-# One-Click Lab Launcher & RO Curriculum Isolation (WP12-B)
+# One-Click Lab Launcher & Read-Only Curriculum Isolation
 # ---------------------------------------------------------------------------
 
 
