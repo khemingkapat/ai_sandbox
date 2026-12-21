@@ -204,12 +204,23 @@ def build_resources() -> dict:
             "apiVersion": "v1",
             "kind": "Pod",
             "metadata": {
-                "name": "vllm-7d8f9c-xyz",
+                "name": "vllm-fast-7d8f9c-xyz",
                 "namespace": "services",
-                "labels": {"app.kubernetes.io/name": "vllm"},
+                "labels": {"app.kubernetes.io/name": "vllm-fast"},
             },
-            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm"}]},
-            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm", "ready": True}]},
+            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm-fast"}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm-fast", "ready": True}]},
+        },
+        {
+            "apiVersion": "v1",
+            "kind": "Pod",
+            "metadata": {
+                "name": "vllm-smart-7d8f9c-abc",
+                "namespace": "services",
+                "labels": {"app.kubernetes.io/name": "vllm-smart"},
+            },
+            "spec": {"nodeName": vllm_node, "containers": [{"name": "vllm-smart"}]},
+            "status": {"phase": "Running", "containerStatuses": [{"name": "vllm-smart", "ready": True}]},
         },
         {
             "apiVersion": "v1",
@@ -256,7 +267,17 @@ def build_resources() -> dict:
         {
             "apiVersion": "apps/v1",
             "kind": "Deployment",
-            "metadata": {"name": "vllm", "namespace": "services"},
+            "metadata": {"name": "vllm-fast", "namespace": "services"},
+            "spec": {
+                "replicas": 1,
+                "template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": vllm_node}}},
+            },
+            "status": {"replicas": 1, "readyReplicas": 1},
+        },
+        {
+            "apiVersion": "apps/v1",
+            "kind": "Deployment",
+            "metadata": {"name": "vllm-smart", "namespace": "services"},
             "spec": {
                 "replicas": 1,
                 "template": {"spec": {"nodeSelector": {"kubernetes.io/hostname": vllm_node}}},
@@ -798,7 +819,7 @@ run_ci_case() {
   : > "$ci_trace"
 
   cp "$TARGET_CI" "${ci_dir}/scripts/verify-ci-hardware.sh"
-  for s in verify-storage.sh verify-security.sh verify-gpu02.sh verify-llm.sh test-student-golden-path.sh verify-dual-gpu-split.sh; do
+  for s in verify-storage.sh verify-security.sh verify-gpu02.sh verify-llm.sh test-student-golden-path.sh verify-wp09b-smoke.sh verify-dual-gpu-split.sh; do
     cat > "${ci_dir}/scripts/${s}" <<EOF
 #!/usr/bin/env bash
 echo "${s}" >> "${ci_trace}"
@@ -824,11 +845,11 @@ EOF
 
   case "$check_mode" in
     before_golden)
-      local dual_line golden_line
+      local dual_line smoke_line
       dual_line=$(grep -n "^verify-dual-gpu-split.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
-      golden_line=$(grep -n "^test-student-golden-path.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
-      if [ -z "$dual_line" ] || [ -z "$golden_line" ] || [ "$dual_line" -ge "$golden_line" ]; then
-        echo "❌ FAIL [$name]: expected verify-dual-gpu-split.sh before test-student-golden-path.sh"
+      smoke_line=$(grep -n "^verify-wp09b-smoke.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
+      if [ -z "$dual_line" ] || [ -z "$smoke_line" ] || [ "$dual_line" -ge "$smoke_line" ]; then
+        echo "❌ FAIL [$name]: expected verify-dual-gpu-split.sh before verify-wp09b-smoke.sh"
         echo "--- trace ---"
         cat "$ci_trace"
         FAIL_COUNT=$((FAIL_COUNT + 1))

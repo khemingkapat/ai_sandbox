@@ -68,15 +68,17 @@ type SlurmWebhookPayload struct {
 
 // SubsystemProbes contains raw probe observations across cluster subsystems.
 type SubsystemProbes struct {
-	VLLMReachable   bool
-	MLflowReachable bool
-	SlurmReachable  bool
-	StorageOK       bool
-	BatchGPURunning bool
-	InteractivePods int
-	RunningJobs     int
-	QueuedJobs      int
-	ActiveUserSet   map[string]bool
+	VLLMReachable      bool
+	VLLMSmartReachable bool
+	MLflowReachable    bool
+	LiteLLMReachable   bool
+	SlurmReachable     bool
+	StorageOK          bool
+	BatchGPURunning    bool
+	InteractivePods    int
+	RunningJobs        int
+	QueuedJobs         int
+	ActiveUserSet      map[string]bool
 }
 
 // TelemetryScraper manages caching and probing of cluster telemetry.
@@ -84,7 +86,9 @@ type TelemetryScraper struct {
 	ttl           time.Duration
 	authToken     string
 	vllmURL       string
+	vllmSmartURL  string
 	mlflowURL     string
+	litellmURL    string
 	storagePath   string
 	mu            sync.RWMutex
 	lastRun       time.Time
@@ -98,12 +102,24 @@ type TelemetryScraper struct {
 
 // NewTelemetryScraper initializes a TelemetryScraper with specified TTL and Bearer auth token.
 func NewTelemetryScraper(ttl time.Duration, authToken string) *TelemetryScraper {
+	const defaultVLLMSmartHealthURL = "http://vllm-smart-service.services.svc.cluster.local:8001/health"
+	vllmSmartURL := getEnv("VLLM_SMART_HEALTH_URL", defaultVLLMSmartHealthURL)
+	if vllmSmartURL == "" {
+		vllmSmartURL = defaultVLLMSmartHealthURL
+	}
+	const defaultLiteLLMHealthURL = "http://litellm-service.services.svc.cluster.local:4000/health/liveliness"
+	litellmURL := getEnv("LITELLM_HEALTH_URL", defaultLiteLLMHealthURL)
+	if litellmURL == "" {
+		litellmURL = defaultLiteLLMHealthURL
+	}
 	return &TelemetryScraper{
-		ttl:         ttl,
-		authToken:   authToken,
-		vllmURL:     getEnv("VLLM_HEALTH_URL", "http://vllm-service.services.svc.cluster.local:8000/health"),
-		mlflowURL:   getEnv("MLFLOW_HEALTH_URL", "http://mlflow.services.svc.cluster.local:5000/health"),
-		storagePath: getEnv("STORAGE_PROBE_PATH", "/mnt/storage"),
+		ttl:          ttl,
+		authToken:    authToken,
+		vllmURL:      getEnv("VLLM_HEALTH_URL", "http://vllm-service.services.svc.cluster.local:8000/health"),
+		vllmSmartURL: vllmSmartURL,
+		mlflowURL:    getEnv("MLFLOW_HEALTH_URL", "http://mlflow.services.svc.cluster.local:5000/health"),
+		litellmURL:   litellmURL,
+		storagePath:  getEnv("STORAGE_PROBE_PATH", "/mnt/storage"),
 		httpClient: &http.Client{
 			Timeout: 1500 * time.Millisecond,
 		},
@@ -317,47 +333,71 @@ func (s *TelemetryScraper) GetTelemetry(ctx context.Context) *TelemetryResponse 
 	return resp
 }
 
+const (
+	serviceStatusHealthy = "healthy"
+	serviceStatusError   = "error"
+)
+
 // computeTelemetry transforms raw subsystem probes into the public TelemetryResponse.
 func (s *TelemetryScraper) computeTelemetry(probes SubsystemProbes) *TelemetryResponse {
 	services := make(map[string]string)
 
-	// vLLM with ADR 0003 batch yield handling
+	// vLLM fast & smart independent probes
+	if probes.VLLMReachable {
+		services["vllm_fast"] = serviceStatusHealthy
+	} else {
+		services["vllm_fast"] = serviceStatusError
+	}
+	if probes.VLLMSmartReachable {
+		services["vllm_smart"] = serviceStatusHealthy
+	} else {
+		services["vllm_smart"] = serviceStatusError
+	}
+
+	// Aggregate vLLM status with ADR 0003 batch yield handling
 	switch {
-	case probes.VLLMReachable:
-		services["vllm"] = "healthy"
+	case probes.VLLMReachable && probes.VLLMSmartReachable:
+		services["vllm"] = serviceStatusHealthy
 	case probes.BatchGPURunning:
 		services["vllm"] = "yielded_for_batch"
 	default:
-		services["vllm"] = "error"
+		services["vllm"] = serviceStatusError
 	}
 
 	// MLflow
 	if probes.MLflowReachable {
-		services["mlflow"] = "healthy"
+		services["mlflow"] = serviceStatusHealthy
 	} else {
-		services["mlflow"] = "error"
+		services["mlflow"] = serviceStatusError
+	}
+
+	// LiteLLM
+	if probes.LiteLLMReachable {
+		services["litellm"] = serviceStatusHealthy
+	} else {
+		services["litellm"] = serviceStatusError
 	}
 
 	// Slurm
 	if probes.SlurmReachable {
-		services["slurm"] = "healthy"
+		services["slurm"] = serviceStatusHealthy
 	} else {
-		services["slurm"] = "error"
+		services["slurm"] = serviceStatusError
 	}
 
 	// Storage
 	if probes.StorageOK {
-		services["storage"] = "healthy"
+		services["storage"] = serviceStatusHealthy
 	} else {
-		services["storage"] = "error"
+		services["storage"] = serviceStatusError
 	}
 
 	// Determine root status
-	status := "healthy"
+	status := serviceStatusHealthy
 	if !probes.SlurmReachable || !probes.StorageOK {
 		// Core infrastructure failure
-		status = "error"
-	} else if services["vllm"] == "error" || services["mlflow"] == "error" {
+		status = serviceStatusError
+	} else if services["vllm"] == serviceStatusError || services["mlflow"] == serviceStatusError {
 		// Non-critical service failure
 		status = "degraded"
 	}
@@ -383,11 +423,27 @@ func (s *TelemetryScraper) gatherProbes(ctx context.Context) SubsystemProbes {
 		ActiveUserSet: make(map[string]bool),
 	}
 
-	// 1. Probe vLLM
-	probes.VLLMReachable = s.probeHTTP(ctx, s.vllmURL)
-
-	// 2. Probe MLflow
-	probes.MLflowReachable = s.probeHTTP(ctx, s.mlflowURL)
+	// 1 & 2. Probe HTTP endpoints concurrently so hung vLLM pods do not starve
+	// the shared 3s probe context for MLflow, Slurm, and K8s probes.
+	var wg sync.WaitGroup
+	wg.Add(4)
+	go func() {
+		defer wg.Done()
+		probes.VLLMReachable = s.probeHTTP(ctx, s.vllmURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.VLLMSmartReachable = s.probeHTTP(ctx, s.vllmSmartURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.MLflowReachable = s.probeHTTP(ctx, s.mlflowURL)
+	}()
+	go func() {
+		defer wg.Done()
+		probes.LiteLLMReachable = s.probeHTTP(ctx, s.litellmURL)
+	}()
+	wg.Wait()
 
 	// 3. Probe Storage (non-blocking /proc/mounts + fast stat)
 	probes.StorageOK = s.probeStorage(s.storagePath)

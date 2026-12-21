@@ -1,0 +1,25 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-bge-m3-internal
+  namespace: services
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: bge-m3
+  policyTypes:
+  - Ingress
+  ingress:
+  - from:
+    - podSelector:
+        matchLabels:
+          app.kubernetes.io/name: litellm
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: slurm
+      podSelector:
+        matchLabels:
+          app: hpc-portal
+    ports:
+    - protocol: TCP
+      port: 8080

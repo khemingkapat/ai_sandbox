@@ -68,12 +68,13 @@ fi
 # ------------------------------------------------------------
 echo ""
 echo "--- [AC #3] vLLM Isolation (Pinned Strictly to $L40_NODE) ---"
-VLLM_SELECTOR=$(kubectl get deploy vllm -n services -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}' 2>/dev/null || echo "")
-VLLM_ON_GPU02=$(kubectl get pods -n services -l app=vllm --field-selector "spec.nodeName=$TARGET_NODE" --no-headers 2>/dev/null | wc -l | tr -d ' ')
-if [ "$VLLM_SELECTOR" = "$L40_NODE" ] && [ "$VLLM_ON_GPU02" -eq 0 ]; then
-    pass "vLLM remains strictly pinned to $L40_NODE (0 vLLM pods on $TARGET_NODE)"
+VLLM_FAST_SELECTOR=$(kubectl get deploy vllm-fast -n services -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}' 2>/dev/null || echo "")
+VLLM_SMART_SELECTOR=$(kubectl get deploy vllm-smart -n services -o jsonpath='{.spec.template.spec.nodeSelector.kubernetes\.io/hostname}' 2>/dev/null || echo "")
+VLLM_ON_GPU02=$(kubectl get pods -n services -l 'app.kubernetes.io/name in (vllm,vllm-fast,vllm-smart)' --field-selector "spec.nodeName=$TARGET_NODE" --no-headers 2>/dev/null | wc -l | tr -d ' ')
+if [ "$VLLM_FAST_SELECTOR" = "$L40_NODE" ] && [ "$VLLM_SMART_SELECTOR" = "$L40_NODE" ] && [ "$VLLM_ON_GPU02" -eq 0 ]; then
+    pass "vllm-fast and vllm-smart remain strictly pinned to $L40_NODE (0 vLLM pods on $TARGET_NODE)"
 else
-    fail "vLLM isolation violated (nodeSelector='$VLLM_SELECTOR', pods on $TARGET_NODE=$VLLM_ON_GPU02)"
+    fail "vLLM isolation violated (vllm-fast='$VLLM_FAST_SELECTOR', vllm-smart='$VLLM_SMART_SELECTOR', pods on $TARGET_NODE=$VLLM_ON_GPU02)"
 fi
 
 # ------------------------------------------------------------

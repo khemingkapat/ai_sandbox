@@ -1,0 +1,30 @@
+# Storage for Dedicated LiteLLM PostgreSQL (SpendLogs, Virtual Keys, Budgets)
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: litellm-postgres-pv
+  labels:
+    app.kubernetes.io/name: litellm-postgres
+    type: local
+spec:
+  storageClassName: manual
+  capacity:
+    storage: 10Gi
+  accessModes:
+    - ReadWriteOnce
+  hostPath:
+    path: /mnt/storage/litellm/postgres
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: litellm-postgres-pvc
+  namespace: services
+spec:
+  storageClassName: manual
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 10Gi
+  volumeName: litellm-postgres-pv

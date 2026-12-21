@@ -39,6 +39,8 @@ var (
 	telemetryScraper *TelemetryScraper
 	// identityManager manages dynamic identity, project allocation and extrausers sync.
 	identityManager *IdentityManager
+	// litellmClient provisions and caches per-user LiteLLM virtual API keys.
+	litellmClient *LiteLLMClient
 )
 
 func main() {
@@ -61,6 +63,10 @@ func main() {
 	telemetryTTL, _ := strconv.Atoi(getEnv("TELEMETRY_CACHE_TTL_SEC", "30"))
 	telemetryToken := getEnv("TELEMETRY_TOKEN", "")
 	telemetryScraper = NewTelemetryScraper(time.Duration(telemetryTTL)*time.Second, telemetryToken)
+
+	litellmURL := getEnv("LITELLM_URL", "")
+	litellmMasterKey := getEnv("LITELLM_MASTER_KEY", "")
+	litellmClient = NewLiteLLMClient(litellmURL, litellmMasterKey, 2*time.Second)
 
 	// Initialize IdentityManager backed by Postgres 16 (or local fallback)
 	dbDriver := getEnv("IDENTITY_DB_DRIVER", "")
@@ -92,6 +98,11 @@ func main() {
 		fmt.Printf("Warning: failed to initialize IdentityManager after retries: %v\n", err)
 	} else {
 		identityManager = im
+		if im.db != nil {
+			if dbErr := litellmClient.SetDB(im.db); dbErr != nil {
+				fmt.Printf("Warning: failed to initialize portal_litellm_keys table: %v\n", dbErr)
+			}
+		}
 		// Initial compile to ensure extrausers exists
 		_ = identityManager.CompileExtrausers()
 		// Start background reconciler ticker (every 60s)
@@ -175,6 +186,8 @@ func main() {
 	ui.POST("/api/projects/switch", handleSwitchProjectUI)
 	ui.GET("/api/tokens/inference", handleGetInferenceToken)
 	ui.POST("/api/tokens/inference", handleGetInferenceToken)
+	ui.GET("/api/tokens/litellm", handleGetLiteLLMKey)
+	ui.POST("/api/tokens/litellm", handleCreateLiteLLMKey)
 	ui.POST("/jobs/submit", submitJob)
 	ui.GET("/jobs/:job_id", jobStatus)
 	ui.GET("/jobs/:job_id/log", jobLog)

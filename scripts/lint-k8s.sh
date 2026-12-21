@@ -13,11 +13,9 @@ echo "==========================================================================
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 FAILURES=0
 
-# Find all yaml files in k8s/ excluding helm values and kind configs
+# Find all yaml files in k8s/ excluding helm values
 MANIFEST_FILES=$(find "$ROOT_DIR/k8s" -type f \( -name "*.yaml" -o -name "*.yml" \) \
-  ! -name "*values*" \
-  ! -name "kind-config.yaml" \
-  ! -name "slurm-cluster.yaml" | sort)
+  ! -name "*values*" | sort)
 
 echo "Found $(echo "$MANIFEST_FILES" | wc -l) manifest files to validate."
 
