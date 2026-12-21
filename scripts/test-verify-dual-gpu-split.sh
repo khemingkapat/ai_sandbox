@@ -819,7 +819,7 @@ run_ci_case() {
   : > "$ci_trace"
 
   cp "$TARGET_CI" "${ci_dir}/scripts/verify-ci-hardware.sh"
-  for s in verify-storage.sh verify-security.sh verify-gpu02.sh verify-llm.sh test-student-golden-path.sh verify-dual-gpu-split.sh; do
+  for s in verify-storage.sh verify-security.sh verify-gpu02.sh verify-llm.sh test-student-golden-path.sh verify-wp09b-smoke.sh verify-dual-gpu-split.sh; do
     cat > "${ci_dir}/scripts/${s}" <<EOF
 #!/usr/bin/env bash
 echo "${s}" >> "${ci_trace}"
@@ -845,11 +845,11 @@ EOF
 
   case "$check_mode" in
     before_golden)
-      local dual_line golden_line
+      local dual_line smoke_line
       dual_line=$(grep -n "^verify-dual-gpu-split.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
-      golden_line=$(grep -n "^test-student-golden-path.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
-      if [ -z "$dual_line" ] || [ -z "$golden_line" ] || [ "$dual_line" -ge "$golden_line" ]; then
-        echo "❌ FAIL [$name]: expected verify-dual-gpu-split.sh before test-student-golden-path.sh"
+      smoke_line=$(grep -n "^verify-wp09b-smoke.sh$" "$ci_trace" | head -n1 | cut -d: -f1 || true)
+      if [ -z "$dual_line" ] || [ -z "$smoke_line" ] || [ "$dual_line" -ge "$smoke_line" ]; then
+        echo "❌ FAIL [$name]: expected verify-dual-gpu-split.sh before verify-wp09b-smoke.sh"
         echo "--- trace ---"
         cat "$ci_trace"
         FAIL_COUNT=$((FAIL_COUNT + 1))

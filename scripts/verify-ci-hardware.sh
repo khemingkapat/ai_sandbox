@@ -118,15 +118,16 @@ if [ "$INFERENCE_GPUS" -eq 0 ]; then
     exit 1
   fi
 else
-  echo "🚀 Inference GPU detected ($INFERENCE_GPUS allocatable). Running full LLM & golden-path suites..."
-  bash scripts/verify-llm.sh
+  echo "🚀 Inference GPU detected ($INFERENCE_GPUS allocatable). Running WP09-B & dual-GPU probes..."
+  # NOTE: Legacy single-model verify-llm.sh & test-student-golden-path.sh are
+  # deferred to Issue #100 (pytest/Locust unification).
   if [ "$COMPUTE_GPUS" -ge 1 ]; then
     echo "▶️  Both inference and compute GPUs allocatable. Running dual-GPU split-responsibility probe..."
     bash scripts/verify-dual-gpu-split.sh
   else
     echo "⚠️  SKIPPED: dual-gpu-split probe requires compute GPU (COMPUTE_GPUS=0)"
   fi
-  bash scripts/test-student-golden-path.sh
+  bash scripts/verify-wp09b-smoke.sh
   echo "=============================================================================="
   echo "✅ [SUCCESS] Full cluster and dual-GPU hardware verification passed."
   echo "=============================================================================="
