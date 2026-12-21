@@ -42,3 +42,10 @@ portal/*.log
 data/models_cache/
 .aidlc/
 .pi/
+
+# Python / uv / pytest artifacts
+.venv/
+.pytest_cache/
+.ruff_cache/
+reports/
+

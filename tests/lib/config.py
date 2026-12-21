@@ -1,0 +1,54 @@
+"""Environment-driven configuration for the AI Sandbox test suite."""
+
+from __future__ import annotations
+
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_DEV_JWT_SECRET = "mock-university-jwt-secret-shared-with-portal"
+
+
+def _parse_bool(raw: str | None, *, default: bool = False) -> bool:
+    if raw is None:
+        return default
+    return raw.strip().lower() in {"1", "true", "yes", "on"}
+
+
+@dataclass(frozen=True)
+class ClusterConfig:
+    """Immutable runtime settings injected into test fixtures."""
+
+    repo_root: Path
+    kubeconfig: str | None
+    slurm_ns: str = "slurm"
+    services_ns: str = "services"
+    workload_ns: str = "workload"
+    portal_url: str | None = None
+    gateway_url: str = "https://ai-sandbox.local"
+    jwt_secret: str = DEFAULT_DEV_JWT_SECRET
+    tls_verify: bool = False
+    gpu_maintenance: bool = False
+
+    @classmethod
+    def from_env(
+        cls,
+        environ: Mapping[str, str] | None = None,
+        *,
+        repo_root: Path | None = None,
+    ) -> ClusterConfig:
+        env = os.environ if environ is None else environ
+        root = repo_root or Path(__file__).resolve().parents[2]
+        return cls(
+            repo_root=root,
+            kubeconfig=env.get("KUBECONFIG") or None,
+            slurm_ns=env.get("SLURM_NS", "slurm"),
+            services_ns=env.get("SERVICES_NS", "services"),
+            workload_ns=env.get("WORKLOAD_NS", "workload"),
+            portal_url=env.get("PORTAL_URL") or None,
+            gateway_url=env.get("GATEWAY_URL", "https://ai-sandbox.local"),
+            jwt_secret=env.get("UNIVERSITY_JWT_SECRET", DEFAULT_DEV_JWT_SECRET),
+            tls_verify=_parse_bool(env.get("TLS_VERIFY"), default=False),
+            gpu_maintenance=_parse_bool(env.get("CLUSTER_GPU_MAINTENANCE"), default=False),
+        )

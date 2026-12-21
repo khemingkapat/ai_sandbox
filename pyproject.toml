@@ -1,0 +1,48 @@
+[project]
+name = "ai-sandbox-tests"
+version = "0.1.0"
+description = "Unified modular test suite for AI Sandbox (unit, integration, e2e, security, reliability)"
+requires-python = ">=3.11"
+dependencies = [
+    "httpx>=0.28.0",
+    "pytest>=8.3.0",
+    "pytest-html>=4.1.1",
+    "pyyaml>=6.0.2",
+]
+
+[dependency-groups]
+dev = [
+    "pyright>=1.1.390",
+    "ruff>=0.9.0",
+]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+testpaths = ["tests"]
+addopts = [
+    "--strict-markers",
+    "--strict-config",
+    "-ra",
+]
+markers = [
+    "unit: Stage 1 offline pure unit & manifest contract tests (no cluster, no network)",
+    "integration: Stage 2 live component interaction tests (requires reachable K3s cluster)",
+    "e2e: Stage 2 black-box end-to-end user workflow tests",
+    "security: Non-functional security, authz, EROFS, and NetworkPolicy isolation tests",
+    "reliability: Non-functional failover and pod recovery tests",
+    "gpu: Tests requiring physical GPU hardware (L40 inference or RTX 3060 Ti compute)",
+    "destructive: Tests that mutate or kill running cluster pods (concurrency=1)",
+]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+src = ["tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
+
+[tool.pyright]
+pythonVersion = "3.11"
+include = ["tests"]
+typeCheckingMode = "standard"

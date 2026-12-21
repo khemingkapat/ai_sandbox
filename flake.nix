@@ -66,6 +66,7 @@
           gopls
           gofumpt
           python3
+          uv
           pyright
           ruff
           # kup
