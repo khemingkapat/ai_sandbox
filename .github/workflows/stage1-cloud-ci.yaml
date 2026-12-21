@@ -90,3 +90,24 @@ jobs:
       - name: Validate Kubernetes Manifests
         run: |
           bash scripts/lint-k8s.sh
+
+  test-python-unit:
+    name: Python Unit & Manifest Contract Tests (uv + pytest)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Lint & Typecheck Python Tests
+        run: |
+          uv run --frozen ruff check tests/
+          uv run --frozen pyright
+
+      - name: Run Offline Unit & Manifest Tests
+        run: |
+          uv run --frozen pytest -m unit

@@ -23,8 +23,30 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v4
 
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
       - name: Verify Cluster State and Hardware
         env:
           CLUSTER_GPU_MAINTENANCE: ${{ vars.CLUSTER_GPU_MAINTENANCE || 'false' }}
         run: |
           bash scripts/verify-ci-hardware.sh
+
+      - name: Run Live Auth & Labs Integration Tests (uv + pytest)
+        env:
+          CLUSTER_GPU_MAINTENANCE: ${{ vars.CLUSTER_GPU_MAINTENANCE || 'false' }}
+        run: |
+          mkdir -p reports
+          uv run --frozen pytest tests/integration/test_auth_and_labs.py \
+            --html=reports/integration.html --self-contained-html \
+            --junitxml=reports/integration.xml
+
+      - name: Upload Integration Test Reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: stage2-integration-reports
+          path: reports/
+          retention-days: 14

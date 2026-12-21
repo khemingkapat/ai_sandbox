@@ -90,21 +90,20 @@ echo "  Total Allocatable GPUs                         : $TOTAL_GPUS"
 echo "  L40 Maintenance mode flag                      : $GPU_MAINTENANCE"
 
 echo "▶️  Verifying shared storage and permissions..."
-bash scripts/verify-storage.sh
+uv run --frozen pytest tests/integration/test_storage.py
 
 echo "▶️  Verifying network and security baseline..."
-bash scripts/verify-security.sh
-
-if [ "$COMPUTE_GPUS" -ge 1 ]; then
-  echo "▶️  Compute GPU detected ($COMPUTE_GPUS allocatable). Running Slurm GPU compute probe..."
-  KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}" bash scripts/verify-gpu02.sh
-fi
+uv run --frozen pytest tests/security/test_network_and_storage_isolation.py
 
 if [ "$INFERENCE_GPUS" -eq 0 ]; then
+  if [ "$COMPUTE_GPUS" -ge 1 ]; then
+    echo "▶️  Compute GPU detected ($COMPUTE_GPUS allocatable). Running Slurm GPU compute probe..."
+    CLUSTER_GPU_MAINTENANCE="$GPU_MAINTENANCE" uv run --frozen pytest tests/integration/test_gpu_compute_and_split.py -k "not dual_gpu"
+  fi
   if [ "$GPU_MAINTENANCE" = "true" ]; then
     echo "⚠️  ========================================================================"
     echo "⚠️  NOTICE: CLUSTER_GPU_MAINTENANCE=true. Inference GPU (L40) is offline."
-    echo "⚠️  Skipping L40-dependent suites (verify-llm.sh, golden-path GPU)."
+    echo "⚠️  Skipping L40-dependent suites (dual-GPU split, LLM gateway, golden-path)."
     echo "⚠️  CPU, storage, security, and available compute GPU suites passed."
     echo "⚠️  ========================================================================"
     echo "✅ [SUCCESS] In-cluster verification passed (L40 inference suites skipped in maintenance mode)."
@@ -118,16 +117,14 @@ if [ "$INFERENCE_GPUS" -eq 0 ]; then
     exit 1
   fi
 else
-  echo "🚀 Inference GPU detected ($INFERENCE_GPUS allocatable). Running WP09-B & dual-GPU probes..."
-  # NOTE: Legacy single-model verify-llm.sh & test-student-golden-path.sh are
-  # deferred to Issue #100 (pytest/Locust unification).
+  echo "🚀 Inference GPU detected ($INFERENCE_GPUS allocatable). Running LLM gateway & dual-GPU probes..."
   if [ "$COMPUTE_GPUS" -ge 1 ]; then
     echo "▶️  Both inference and compute GPUs allocatable. Running dual-GPU split-responsibility probe..."
-    bash scripts/verify-dual-gpu-split.sh
+    CLUSTER_GPU_MAINTENANCE="$GPU_MAINTENANCE" uv run --frozen pytest tests/integration/test_gpu_compute_and_split.py
   else
     echo "⚠️  SKIPPED: dual-gpu-split probe requires compute GPU (COMPUTE_GPUS=0)"
   fi
-  bash scripts/verify-wp09b-smoke.sh
+  CLUSTER_GPU_MAINTENANCE="$GPU_MAINTENANCE" uv run --frozen pytest tests/integration/test_llm_gateway.py
   echo "=============================================================================="
   echo "✅ [SUCCESS] Full cluster and dual-GPU hardware verification passed."
   echo "=============================================================================="
