@@ -57,14 +57,19 @@ else
     bad "unauthenticated /v1/models returned ${code} (expected 401)"
 fi
 
-# 3. Admin routes (/ui, /key/generate) must not reach LiteLLM (expect 404 from Portal)
-echo "[3/5] Checking /ui and /key/generate return 404 (not routed to LiteLLM)..."
+# 3. Admin routes (/ui, /key/generate) must not reach LiteLLM
+#    (Portal returns 404 or its own 401 {"error":"Unauthorized"} — never LiteLLM's response)
+echo "[3/5] Checking /ui and /key/generate are not routed to LiteLLM..."
 for route in "/ui" "/key/generate"; do
-    body_code=$(http_code "${GATEWAY_URL}${route}")
+    resp=$(curl -sk -w '\n%{http_code}' --max-time 5 "${GATEWAY_URL}${route}" || printf '\n000')
+    body_code=$(echo "${resp}" | tail -n1)
+    body_text=$(echo "${resp}" | sed '$d')
     if [ "${body_code}" = "404" ]; then
         ok "${route} returned 404 (not exposed via Traefik)"
+    elif [ "${body_code}" = "401" ] && echo "${body_text}" | grep -q '"error"[[:space:]]*:[[:space:]]*"Unauthorized"'; then
+        ok "${route} blocked by Portal auth (401 Unauthorized, not routed to LiteLLM)"
     else
-        bad "${route} returned HTTP ${body_code} (expected 404; LiteLLM admin route may be exposed)"
+        bad "${route} returned HTTP ${body_code} (body: ${body_text})"
     fi
 done
 
