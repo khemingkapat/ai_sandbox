@@ -283,6 +283,16 @@ func (s *TelemetryScraper) HandleTelemetryIncidents(c echo.Context) error {
 	return c.JSON(http.StatusOK, incidents)
 }
 
+// IncidentCount returns the current number of active incidents stored in the ring buffer.
+func (s *TelemetryScraper) IncidentCount() int {
+	s.ringMu.RLock()
+	defer s.ringMu.RUnlock()
+	if s.incidentCount > s.incidentCap {
+		return s.incidentCap
+	}
+	return s.incidentCount
+}
+
 // sanitizeLogTail strips non-printable/control bytes (keeping \n, \t, \r) and truncates to maxBytes.
 func sanitizeLogTail(raw string, maxBytes int) string {
 	if len(raw) == 0 {

@@ -1,0 +1,108 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai-sandbox-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  groups:
+    - name: ai-sandbox.infrastructure
+      rules:
+        - alert: NodeExporterDown
+          expr: up{job=~".*node-exporter.*"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Node exporter unreachable on {{ $labels.instance }}"
+            description: "Prometheus cannot scrape node-exporter on {{ $labels.instance }} for more than 2 minutes."
+        - alert: NodeNotReady
+          expr: kube_node_status_condition{condition="Ready",status="true"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Kubernetes node {{ $labels.node }} is NotReady"
+            description: "Node {{ $labels.node }} has reported Ready=false for more than 2 minutes."
+        - alert: GPUExporterUnreachable
+          expr: up{job="dcgm-exporter"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "NVIDIA DCGM exporter unreachable on {{ $labels.instance }}"
+            description: "DCGM GPU telemetry target {{ $labels.instance }} has been down for 2 minutes."
+        - alert: GPUMemoryNearOOM
+          expr: (DCGM_FI_DEV_FB_USED / (DCGM_FI_DEV_FB_USED + DCGM_FI_DEV_FB_FREE)) > 0.95
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "GPU VRAM > 95% on {{ $labels.Hostname }} (GPU {{ $labels.gpu }})"
+            description: "GPU framebuffer memory utilization exceeded 95% for 5 minutes and is at risk of OOM."
+    - name: ai-sandbox.slurm
+      rules:
+        - alert: SlurmOpenMetricsDown
+          expr: up{job=~".*slurm.*"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Slurm controller OpenMetrics endpoint down"
+            description: "Prometheus cannot scrape slurmctld OpenMetrics endpoint {{ $labels.instance }}."
+        - alert: SlurmQueueStalled
+          expr: slurm_partition_jobs_pending > 0 and slurm_partition_jobs_running == 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Slurm partition {{ $labels.partition }} queue stalled"
+            description: "Pending Slurm jobs are queued in partition {{ $labels.partition }} with zero running jobs for over 10 minutes."
+    - name: ai-sandbox.central-services
+      rules:
+        - alert: VLLMFastDown
+          expr: up{service="vllm-service"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: vllm-fast
+          annotations:
+            summary: "Central service vllm-fast is down"
+            description: "Prometheus scrape of vllm-fast (vllm-service) has failed for 2 minutes."
+        - alert: VLLMSmartDown
+          expr: up{service="vllm-smart-service"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: vllm-smart
+          annotations:
+            summary: "Central service vllm-smart is down"
+            description: "Prometheus scrape of vllm-smart (vllm-smart-service) has failed for 2 minutes."
+        - alert: LiteLLMDown
+          expr: up{service="litellm-service"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: litellm
+          annotations:
+            summary: "Central service litellm is down"
+            description: "Prometheus scrape of LiteLLM gateway (litellm-service) has failed for 2 minutes."
+        - alert: PortalDown
+          expr: up{service="portal"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: portal
+          annotations:
+            summary: "Central service hpc-portal is down"
+            description: "Prometheus scrape of hpc-portal (portal) has failed for 2 minutes."
+        - alert: MLflowUnavailable
+          expr: kube_deployment_status_replicas_available{namespace="services",deployment="mlflow"} == 0
+          for: 2m
+          labels:
+            severity: critical
+            service: mlflow
+          annotations:
+            summary: "Central service mlflow has zero available replicas"
+            description: "Deployment services/mlflow has 0 available replicas for more than 2 minutes."

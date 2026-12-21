@@ -113,6 +113,8 @@ kind: Service
 metadata:
   name: portal
   namespace: slurm
+  labels:
+    app: hpc-portal
 spec:
   selector:
     app: hpc-portal

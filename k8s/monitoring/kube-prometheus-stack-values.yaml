@@ -1,0 +1,191 @@
+# Helm values for prometheus-community/kube-prometheus-stack
+# ADR 0009: Pin all monitoring control-plane components to ai-worker1 (services tier)
+# with Slinky NoExecute toleration; store Prometheus active TSDB on local-path PVC.
+
+# Disable embedded K3s control-plane component scrapers that do not exist as separate endpoints
+kubeControllerManager:
+  enabled: false
+kubeScheduler:
+  enabled: false
+kubeEtcd:
+  enabled: false
+kubeProxy:
+  enabled: false
+
+prometheusOperator:
+  nodeSelector:
+    kubernetes.io/hostname: ai-worker1
+  tolerations:
+    - key: "slinky.slurm.net/managed-node"
+      operator: "Equal"
+      value: "slurm-bridge-scheduler"
+      effect: "NoExecute"
+  admissionWebhooks:
+    patch:
+      nodeSelector:
+        kubernetes.io/hostname: ai-worker1
+      tolerations:
+        - key: "slinky.slurm.net/managed-node"
+          operator: "Equal"
+          value: "slurm-bridge-scheduler"
+          effect: "NoExecute"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+prometheus:
+  prometheusSpec:
+    nodeSelector:
+      kubernetes.io/hostname: ai-worker1
+    tolerations:
+      - key: "slinky.slurm.net/managed-node"
+        operator: "Equal"
+        value: "slurm-bridge-scheduler"
+        effect: "NoExecute"
+    retention: "30d"
+    retentionSize: "15GB"
+    serviceMonitorSelectorNilUsesHelmValues: false
+    ruleSelectorNilUsesHelmValues: false
+    podMonitorSelectorNilUsesHelmValues: false
+    storageSpec:
+      volumeClaimTemplate:
+        spec:
+          storageClassName: local-path
+          accessModes:
+            - ReadWriteOnce
+          resources:
+            requests:
+              storage: 20Gi
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        cpu: "2"
+        memory: 4Gi
+
+alertmanager:
+  alertmanagerSpec:
+    nodeSelector:
+      kubernetes.io/hostname: ai-worker1
+    tolerations:
+      - key: "slinky.slurm.net/managed-node"
+        operator: "Equal"
+        value: "slurm-bridge-scheduler"
+        effect: "NoExecute"
+    secrets:
+      - alertmanager-smtp-secret
+    resources:
+      requests:
+        cpu: 50m
+        memory: 64Mi
+      limits:
+        cpu: 250m
+        memory: 256Mi
+  config:
+    global:
+      resolve_timeout: 5m
+      # Default points to in-cluster Mailpit for verifiable E2E alert testing.
+      # Production swap to university SMTP:
+      #   smtp_smarthost: 'smtp.university.edu:587'
+      #   smtp_require_tls: true
+      #   smtp_auth_username: 'alerts@university.edu'
+      #   smtp_auth_password_file: '/etc/alertmanager/secrets/alertmanager-smtp-secret/password'
+      smtp_smarthost: 'mailpit.monitoring.svc.cluster.local:1025'
+      smtp_from: 'ai-sandbox-alerts@cpe.kmutt.ac.th'
+      smtp_require_tls: false
+    route:
+      receiver: 'email-default'
+      group_by: ['alertname', 'namespace', 'severity']
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 4h
+      routes:
+        - receiver: 'null'
+          matchers:
+            - alertname = "Watchdog"
+        - receiver: 'email-default'
+          matchers:
+            - alertname =~ "WP13BSyntheticTest|SyntheticObservabilityAlert"
+          group_wait: 5s
+          group_interval: 10s
+          repeat_interval: 5m
+    receivers:
+      - name: 'null'
+      - name: 'email-default'
+        email_configs:
+          - to: 'ops@ai-sandbox.local'
+            send_resolved: true
+            headers:
+              Subject: '[{{ .Status | toUpper }}] {{ .CommonLabels.alertname }} - {{ range .Alerts }}{{ .Annotations.summary }} {{ end }}'
+
+grafana:
+  nodeSelector:
+    kubernetes.io/hostname: ai-worker1
+  tolerations:
+    - key: "slinky.slurm.net/managed-node"
+      operator: "Equal"
+      value: "slurm-bridge-scheduler"
+      effect: "NoExecute"
+  persistence:
+    enabled: false
+  env:
+    GF_AUTH_ANONYMOUS_ENABLED: "false"
+    GF_USERS_ALLOW_SIGN_UP: "false"
+  grafana.ini:
+    server:
+      serve_from_sub_path: true
+      root_url: "%(protocol)s://%(domain)s/grafana/"
+    auth.anonymous:
+      enabled: false
+    users:
+      allow_sign_up: false
+  sidecar:
+    dashboards:
+      enabled: true
+      label: grafana_dashboard
+      labelValue: "1"
+      searchNamespace: monitoring
+  serviceMonitor:
+    path: /grafana/metrics
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+kube-state-metrics:
+  nodeSelector:
+    kubernetes.io/hostname: ai-worker1
+  tolerations:
+    - key: "slinky.slurm.net/managed-node"
+      operator: "Equal"
+      value: "slurm-bridge-scheduler"
+      effect: "NoExecute"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 256Mi
+
+prometheus-node-exporter:
+  # Use pod network (Flannel overlay) so Prometheus on ai-worker1 can scrape all 6 nodes
+  # without requiring host UFW rules on port 9100.
+  hostNetwork: false
+  tolerations:
+    - operator: Exists
+  resources:
+    requests:
+      cpu: 50m
+      memory: 64Mi
+    limits:
+      cpu: 200m
+      memory: 128Mi
