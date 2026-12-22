@@ -82,6 +82,7 @@ func loginAction(c echo.Context) error {
 
 	if jwtToken == "" {
 		// If neither is passed, reject with 401 Unauthorized
+		SetAuditEvent(c, "sso_login_failure", "/login")
 		return c.String(http.StatusUnauthorized, "Missing jwt_token. External signed JWT required.")
 	}
 
@@ -97,11 +98,13 @@ func loginAction(c echo.Context) error {
 	})
 
 	if err != nil || !token.Valid {
+		SetAuditEvent(c, "sso_login_failure", "/login")
 		return c.String(http.StatusUnauthorized, "Invalid JWT signature or expired token")
 	}
 
 	claims, ok := token.Claims.(jwt.MapClaims)
 	if !ok {
+		SetAuditEvent(c, "sso_login_failure", "/login")
 		return c.String(http.StatusUnauthorized, "Invalid JWT claims")
 	}
 
@@ -113,6 +116,7 @@ func loginAction(c echo.Context) error {
 	}
 
 	if err := ValidateStudentID(studentID); err != nil {
+		SetAuditEvent(c, "sso_login_failure", "/login")
 		return c.String(http.StatusBadRequest, fmt.Sprintf("Invalid student ID: %v", err))
 	}
 
@@ -149,6 +153,9 @@ func loginAction(c echo.Context) error {
 		Path:     "/",
 		MaxAge:   tokenLifespan,
 	})
+	roleClaim, _ := claims["role"].(string)
+	SetAuditIdentity(c, studentID, NormalizeRole(roleClaim))
+	SetAuditEvent(c, "sso_login_success", "/")
 	return c.Redirect(http.StatusSeeOther, "/")
 }
 
@@ -206,15 +213,18 @@ func (app *AppServer) handleSSO(c echo.Context) error {
 	}
 
 	if tokenStr == "" {
+		SetAuditEvent(c, "sso_login_failure", "/api/auth/sso")
 		return c.String(http.StatusUnauthorized, "Missing token")
 	}
 
 	if app.jwtVerifier == nil {
+		SetAuditEvent(c, "sso_login_failure", "/api/auth/sso")
 		return c.String(http.StatusInternalServerError, "JWT verifier not initialized")
 	}
 
 	userCtx, err := app.jwtVerifier.VerifyUnifiedToken(tokenStr)
 	if err != nil {
+		SetAuditEvent(c, "sso_login_failure", "/api/auth/sso")
 		return c.String(http.StatusUnauthorized, fmt.Sprintf("Invalid token: %v", err))
 	}
 
@@ -259,6 +269,8 @@ func (app *AppServer) handleSSO(c echo.Context) error {
 	}
 
 	redirectPath := SanitizeRedirect(c.QueryParam("redirect"))
+	SetAuditIdentity(c, userCtx.StudentID, NormalizeRole(userCtx.Role))
+	SetAuditEvent(c, "sso_login_success", redirectPath)
 	return c.Redirect(http.StatusFound, redirectPath)
 }
 
@@ -319,6 +331,7 @@ func (app *AppServer) handleAuthVerify(c echo.Context) error {
 }
 
 func (app *AppServer) handleUnauthenticatedVerify(c echo.Context) error {
+	SetAuditEvent(c, "auth_denied", c.Request().URL.Path)
 	accept := c.Request().Header.Get("Accept")
 	if strings.Contains(accept, "text/html") {
 		loginURL := os.Getenv("SSO_LOGIN_URL")
@@ -534,6 +547,7 @@ func handleSwitchProjectUI(c echo.Context) error {
 func handleVLLMAuth(c echo.Context) error {
 	authHeader := c.Request().Header.Get("Authorization")
 	if authHeader == "" {
+		SetAuditEvent(c, "auth_denied", "/api/auth/vllm")
 		return c.JSON(http.StatusUnauthorized, map[string]string{
 			"error": "Missing Authorization header",
 		})
@@ -541,6 +555,7 @@ func handleVLLMAuth(c echo.Context) error {
 
 	parts := strings.SplitN(authHeader, " ", 2)
 	if len(parts) != 2 || !strings.EqualFold(parts[0], "Bearer") {
+		SetAuditEvent(c, "auth_denied", "/api/auth/vllm")
 		return c.JSON(http.StatusUnauthorized, map[string]string{
 			"error": "Invalid Authorization header format. Expected 'Bearer <token>'",
 		})
@@ -549,6 +564,7 @@ func handleVLLMAuth(c echo.Context) error {
 	tokenStr := strings.TrimSpace(parts[1])
 	uid, err := verifyInferenceToken(tokenStr)
 	if err != nil {
+		SetAuditEvent(c, "auth_denied", "/api/auth/vllm")
 		return c.JSON(http.StatusUnauthorized, map[string]string{
 			"error": fmt.Sprintf("Authentication failed: %v", err),
 		})
@@ -856,6 +872,9 @@ func checkQuota(workspace string) error {
 
 var validSlurmKeyRegex = regexp.MustCompile(`^[a-zA-Z0-9_-]+$`)
 
+// scanAppsFunc allows unit tests to stub app manifest discovery without touching apps.go.
+var scanAppsFunc = scanApps
+
 // submitJob handles the submission of both batch and interactive applications,
 // supporting either app_id (manifest mode) or workspace-confined script_path (.slurm/.sbatch).
 func submitJob(c echo.Context) error {
@@ -931,7 +950,7 @@ func submitJob(c echo.Context) error {
 		}
 	} else {
 		// Find the targeted AppManifest
-		apps := scanApps(project)
+		apps := scanAppsFunc(project)
 		var targetApp *AppManifest
 		for _, app := range apps {
 			if app.ID == appID {
@@ -961,6 +980,7 @@ func submitJob(c echo.Context) error {
 			if err != nil {
 				return c.String(http.StatusInternalServerError, "Failed to create interactive session: "+err.Error())
 			}
+			SetAuditEvent(c, "session_spawn", targetApp.ID)
 			return c.JSON(http.StatusOK, map[string]interface{}{"job_id": sessionID, "proxy_url": proxyURL})
 		}
 
@@ -986,6 +1006,13 @@ func submitJob(c echo.Context) error {
 		return c.String(http.StatusInternalServerError, "Slurm API Error: "+err.Error())
 	}
 
+	auditTarget := scriptPath
+	if submitReq.Job != nil && submitReq.Job.Partition != nil && *submitReq.Job.Partition != "" {
+		auditTarget = *submitReq.Job.Partition
+	} else if auditTarget == "" {
+		auditTarget = appID
+	}
+	SetAuditEvent(c, "slurm_job_submit", auditTarget)
 	return c.JSON(http.StatusOK, map[string]interface{}{"job_id": ptr.Deref(job.JobId, 0)})
 }
 
@@ -1591,6 +1618,7 @@ func cancelJob(c echo.Context) error {
 	if sessionManager != nil {
 		err := sessionManager.DeleteSession(context.Background(), jobIDStr)
 		if err == nil {
+			SetAuditEvent(c, "session_delete", jobIDStr)
 			return c.JSON(http.StatusOK, map[string]string{"status": "cancelled"})
 		}
 	}
@@ -1611,5 +1639,6 @@ func cancelJob(c echo.Context) error {
 		return c.String(http.StatusInternalServerError, "Failed to cancel job: "+err.Error())
 	}
 
+	SetAuditEvent(c, "slurm_job_cancel", jobIDStr)
 	return c.JSON(http.StatusOK, map[string]string{"status": "cancelled"})
 }

@@ -1,0 +1,35 @@
+# Static NFS storage for Loki cold write-once chunks and rules (180-day retention).
+# ADR 0009 Wave 2 Addendum: Hot WAL/compactor/TSDB-index stay on local-path (/var/loki);
+# only immutable compressed chunks/rules reside on /mnt/storage/monitoring/loki.
+#
+# Pre-apply ops prerequisite on ai-control:
+#   mkdir -p /mnt/storage/monitoring/loki/{chunks,rules}
+#   chown -R 10001:10001 /mnt/storage/monitoring/loki
+#   chmod 0775 /mnt/storage/monitoring/loki
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: loki-chunks-pv
+spec:
+  capacity:
+    storage: 100Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: manual
+  persistentVolumeReclaimPolicy: Retain
+  hostPath:
+    path: /mnt/storage/monitoring/loki
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: loki-chunks-pvc
+  namespace: monitoring
+spec:
+  storageClassName: manual
+  volumeName: loki-chunks-pv
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 100Gi

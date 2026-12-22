@@ -30,9 +30,12 @@ func RequireRole(minRole string) echo.MiddlewareFunc {
 		return func(c echo.Context) error {
 			ctx, ok := c.Get("unified_user").(*UnifiedUserContext)
 			if !ok || ctx == nil {
+				SetAuditEvent(c, "auth_denied", c.Request().URL.Path)
 				return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 			}
 			if RoleLevel(ctx.Role) < minLevel {
+				SetAuditIdentity(c, ctx.StudentID, NormalizeRole(ctx.Role))
+				SetAuditEvent(c, "rbac_denied", c.Request().URL.Path)
 				return c.JSON(http.StatusForbidden, map[string]string{
 					"error": "Forbidden: insufficient role privileges",
 				})
@@ -54,6 +57,7 @@ func TenantIsolationMiddleware() echo.MiddlewareFunc {
 
 			ctx, ok := c.Get("unified_user").(*UnifiedUserContext)
 			if !ok || ctx == nil {
+				SetAuditEvent(c, "auth_denied", c.Request().URL.Path)
 				return c.String(http.StatusUnauthorized, "Unauthorized")
 			}
 
@@ -65,6 +69,8 @@ func TenantIsolationMiddleware() echo.MiddlewareFunc {
 			// Compare student ID with URL user parameter
 			if ctx.StudentID != userParam {
 				c.Response().Header().Set("X-Denial-Reason", "cross-tenant-isolation")
+				SetAuditIdentity(c, ctx.StudentID, NormalizeRole(ctx.Role))
+				SetAuditEvent(c, "cross_tenant_denied", c.Request().URL.Path)
 				return c.String(http.StatusForbidden, "Forbidden: cross-tenant access denied")
 			}
 
@@ -95,6 +101,7 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 			}
 
 			if tokenStr == "" {
+				SetAuditEvent(c, "auth_denied", c.Request().URL.Path)
 				if strings.Contains(c.Request().Header.Get("Accept"), "text/html") {
 					return c.Redirect(http.StatusFound, "/login")
 				}
@@ -145,6 +152,7 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 			}
 
 			if userCtx == nil {
+				SetAuditEvent(c, "auth_denied", c.Request().URL.Path)
 				if strings.Contains(c.Request().Header.Get("Accept"), "text/html") {
 					return c.Redirect(http.StatusFound, "/login")
 				}
@@ -169,7 +177,9 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 						"sun": userCtx.StudentID,
 						"prj": "project1",
 					}
-					c.Set("user", jwt.NewWithClaims(jwt.SigningMethodHS256, synthClaims))
+					synthTok := jwt.NewWithClaims(jwt.SigningMethodHS256, synthClaims)
+					synthTok.Raw = tokenStr
+					c.Set("user", synthTok)
 				}
 			}
 			return next(c)

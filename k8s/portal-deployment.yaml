@@ -66,7 +66,7 @@ spec:
         - name: traefik-dynamic
           mountPath: /etc/traefik/dynamic
       - name: traefik
-        image: traefik:v3.1
+        image: traefik:v3.7
         args:
         - --providers.file.directory=/etc/traefik/dynamic
         - --providers.file.watch=true
@@ -77,6 +77,12 @@ spec:
         - --entrypoints.websecure.address=:443
         - --entrypoints.websecure.http.tls=true
         - --entrypoints.websecure.http.middlewares=security-headers@file
+        - --accesslog=true
+        - --accesslog.format=json
+        - --accesslog.fields.defaultmode=keep
+        - --accesslog.fields.headers.defaultmode=drop
+        - --accesslog.fields.headers.names.User-Agent=keep
+        - --accesslog.fields.queryparameters.defaultmode=drop
         ports:
         - containerPort: 80
           name: proxy

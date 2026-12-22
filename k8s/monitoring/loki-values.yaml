@@ -1,0 +1,103 @@
+# Helm values for grafana/loki (SingleBinary mode)
+# ADR 0009 (Wave 2 Addendum):
+# - Pinned to ai-worker1 with exact Slinky NoExecute toleration and bounded resources.
+# - All distributed/auxiliary subcharts disabled so zero non-DaemonSet pods schedule outside ai-worker1.
+# - Hybrid storage: hot WAL/compactor/TSDB index on local-path (/var/loki, 5Gi);
+#   cold write-once chunks/rules on NFS via static loki-chunks-pvc (/mnt/loki-chunks, 100Gi).
+
+fullnameOverride: loki
+deploymentMode: SingleBinary
+
+loki:
+  auth_enabled: false
+  commonConfig:
+    replication_factor: 1
+    path_prefix: /var/loki
+  storage:
+    type: filesystem
+    filesystem:
+      chunks_directory: /mnt/loki-chunks/chunks
+      rules_directory: /mnt/loki-chunks/rules
+  ingester:
+    wal:
+      enabled: true
+      dir: /var/loki/wal
+  compactor:
+    working_directory: /var/loki/compactor
+    retention_enabled: true
+    delete_request_store: filesystem
+  storage_config:
+    tsdb_shipper:
+      active_index_directory: /var/loki/tsdb-index
+      cache_location: /var/loki/tsdb-cache
+  schemaConfig:
+    configs:
+      - from: "2024-04-01"
+        store: tsdb
+        object_store: filesystem
+        schema: v13
+        index:
+          prefix: index_
+          period: 24h
+  limits_config:
+    allow_structured_metadata: true
+    retention_period: 4320h
+    max_line_size: 64KB
+    max_line_size_truncate: true
+    ingestion_rate_mb: 8
+    ingestion_burst_size_mb: 16
+    per_stream_rate_limit: 2MB
+    per_stream_rate_limit_burst: 4MB
+
+singleBinary:
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/hostname: ai-worker1
+  tolerations:
+    - key: "slinky.slurm.net/managed-node"
+      operator: "Equal"
+      value: "slurm-bridge-scheduler"
+      effect: "NoExecute"
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      cpu: 1000m
+      memory: 1Gi
+  persistence:
+    enabled: true
+    storageClass: local-path
+    size: 5Gi
+  extraVolumes:
+    - name: loki-chunks
+      persistentVolumeClaim:
+        claimName: loki-chunks-pvc
+  extraVolumeMounts:
+    - name: loki-chunks
+      mountPath: /mnt/loki-chunks
+
+# Explicitly disable all distributed and auxiliary subcomponents
+backend:
+  replicas: 0
+read:
+  replicas: 0
+write:
+  replicas: 0
+chunksCache:
+  enabled: false
+resultsCache:
+  enabled: false
+minio:
+  enabled: false
+gateway:
+  enabled: false
+lokiCanary:
+  enabled: false
+test:
+  enabled: false
+monitoring:
+  selfMonitoring:
+    enabled: false
+  lokiCanary:
+    enabled: false

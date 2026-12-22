@@ -39,3 +39,13 @@ Formally **supersede M1 §4.9 ("exporters only")** and deploy a self-contained, 
 - **Easier:** Immediate full-stack visibility across all 6 nodes, both heterogeneous GPUs, Slurm queues, vLLM/LiteLLM inference, and Portal health; lays the CRD foundation (`ServiceMonitor`, `PrometheusRule`, Grafana provisioning) for Wave 2 (Loki/Alloy).
 - **Harder:** `ai-worker1` now hosts both central AI services and observability (~2–4 GiB additional RAM, ~0.5–1.0 vCPU typical). If `ai-worker1` local disk fills, Prometheus `retentionSize: 15GB` caps TSDB growth before node disk pressure occurs.
 - **Revisit trigger:** If `ai-worker1` sustained RAM exceeds 75% (`>24 GiB`) or multi-month metric retention is required, offload long-term blocks via Thanos/VictoriaMetrics or move `monitoring` to a dedicated node.
+
+## Wave 2 Addendum — Loki Hybrid Local-WAL + Cold-NFS Storage (WP13-C)
+
+Date: 2026-12-22
+
+To support 180-day (`4320h`) full-semester centralized log retention with Grafana Loki (SingleBinary pinned to `ai-worker1`) without exhausting `ai-worker1` local disk or exposing mutable WAL/index locks to NFSv4, Wave 2 introduces a narrow **Hybrid Storage Exception** to Decision §2:
+
+1. **Hot / Mutable Paths Remain on `local-path`:** Loki's `commonConfig.path_prefix` (`/var/loki`), ingester WAL (`/var/loki/wal`), compactor working directory (`/var/loki/compactor`), and TSDB shipper active index/cache (`/var/loki/tsdb-index`, `/var/loki/tsdb-cache`) MUST stay on a `5Gi` `local-path` PVC on `ai-worker1`.
+2. **Cold Write-Once Chunks & Rules on NFS (`/mnt/storage/monitoring/loki`):** Immutable compressed Loki chunks (`/mnt/loki-chunks/chunks`) and rules (`/mnt/loki-chunks/rules`) are stored on the shared NFSv4 volume via a static `PersistentVolume` (`loki-chunks-pv`, `100Gi`, `storageClassName: manual`, `persistentVolumeReclaimPolicy: Retain`) bound exclusively to `loki-chunks-pvc` in the `monitoring` namespace.
+3. **Isolation Preserved:** Per ADR 0002, student pods in `workload` never mount `/mnt/storage/monitoring`. All Loki distributed/auxiliary subcharts remain disabled so no non-DaemonSet monitoring pod schedules outside `ai-worker1`.
