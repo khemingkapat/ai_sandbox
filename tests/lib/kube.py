@@ -332,3 +332,84 @@ class KubeClient:
             for stream in (proc.stdout, proc.stderr):
                 if stream is not None:
                     stream.close()
+
+    def namespace_exists(self, namespace: str, *, timeout: float = 15.0) -> bool:
+        """Return True when the given namespace exists, raising on API/RBAC errors.
+
+        Args:
+            namespace: Kubernetes namespace name to check.
+            timeout: Command timeout in seconds.
+
+        Returns:
+            True if the namespace is listed by `kubectl get namespaces`, else False.
+        """
+        items: list[dict[str, Any]] = self.get_json("namespaces", timeout=timeout).get("items", [])
+        return any(item.get("metadata", {}).get("name") == namespace for item in items)
+
+    def find_pods(
+        self,
+        namespace: str,
+        name: str,
+        *,
+        timeout: float = 15.0,
+    ) -> list[dict[str, Any]]:
+        """Find non-terminating pods matching `app.kubernetes.io/name=<name>` or direct name.
+
+        Args:
+            namespace: Target Kubernetes namespace.
+            name: Label value (`app.kubernetes.io/name`) or direct pod metadata name.
+            timeout: Command timeout in seconds.
+
+        Returns:
+            List of matching non-terminating Pod dicts (empty only when not found).
+
+        Raises:
+            RuntimeError: If `kubectl` fails with a non-`NotFound` error.
+        """
+        labeled = self.get_json(
+            "pods",
+            namespace=namespace,
+            label_selector=f"app.kubernetes.io/name={name}",
+            timeout=timeout,
+        )
+        active = [
+            pod
+            for pod in labeled.get("items", [])
+            if not pod.get("metadata", {}).get("deletionTimestamp")
+        ]
+        if active:
+            return active
+
+        proc = self.run(
+            ["get", "pod", name, "-n", namespace, "-o", "json"],
+            timeout=timeout,
+            check=False,
+        )
+        if proc.returncode == 0:
+            pod = json.loads(proc.stdout)
+            return [] if pod.get("metadata", {}).get("deletionTimestamp") else [pod]
+        if "notfound" in proc.stderr.lower() or "not found" in proc.stderr.lower():
+            return []
+        raise RuntimeError(
+            f"kubectl get pod {name} -n {namespace} failed ({proc.returncode}): "
+            f"{proc.stderr.strip()}"
+        )
+
+
+def is_pod_ready(pod: dict[str, Any]) -> bool:
+    """Return True when a Pod is `Running` and reports condition `Ready=True`.
+
+    Args:
+        pod: Parsed Kubernetes Pod manifest dictionary.
+
+    Returns:
+        True if `status.phase == 'Running'` and `Ready` condition status is `'True'`.
+    """
+    status = pod.get("status", {})
+    if status.get("phase") != "Running":
+        return False
+    conditions = status.get("conditions", [])
+    return any(
+        cond.get("type") == "Ready" and str(cond.get("status")) == "True"
+        for cond in conditions
+    )
