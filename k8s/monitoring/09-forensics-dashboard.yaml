@@ -1,0 +1,130 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: grafana-dashboard-student-forensics
+  namespace: monitoring
+  labels:
+    grafana_dashboard: "1"
+    app.kubernetes.io/part-of: ai-sandbox-observability
+data:
+  student-forensics.json: |
+    {
+      "uid": "ai-sandbox-student-forensics",
+      "title": "AI Sandbox - Student Activity & Security Forensics",
+      "tags": ["ai-sandbox", "forensics", "tetragon", "security"],
+      "timezone": "browser",
+      "schemaVersion": 39,
+      "version": 1,
+      "refresh": "30s",
+      "templating": {
+        "list": [
+          {
+            "name": "user",
+            "label": "Student User",
+            "type": "textbox",
+            "query": ".*",
+            "current": {"text": ".*", "value": ".*"}
+          },
+          {
+            "name": "uid",
+            "label": "UID",
+            "type": "textbox",
+            "query": ".*",
+            "current": {"text": ".*", "value": ".*"}
+          },
+          {
+            "name": "student_pod",
+            "label": "Student Pod",
+            "type": "textbox",
+            "query": ".*",
+            "current": {"text": ".*", "value": ".*"}
+          },
+          {
+            "name": "binary",
+            "label": "Binary",
+            "type": "textbox",
+            "query": ".*",
+            "current": {"text": ".*", "value": ".*"}
+          },
+          {
+            "name": "dest_ip",
+            "label": "Destination IP",
+            "type": "textbox",
+            "query": ".*",
+            "current": {"text": ".*", "value": ".*"}
+          }
+        ]
+      },
+      "panels": [
+        {
+          "id": 1,
+          "type": "logs",
+          "title": "Student Process Executions (execve)",
+          "datasource": {"type": "loki", "uid": "loki"},
+          "gridPos": {"h": 10, "w": 24, "x": 0, "y": 0},
+          "options": {
+            "showTime": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true,
+            "wrapLogMessage": true
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{namespace=\"monitoring\", app=\"tetragon\", container=\"export-stdout\"} |= \"process_exec\" | json | process_exec_process_pod_pod_labels_user=~\"$user\" | process_exec_process_uid=~\"$uid\" | process_exec_process_pod_name=~\"$student_pod\" | process_exec_process_binary=~\"$binary\""
+            }
+          ]
+        },
+        {
+          "id": 2,
+          "type": "logs",
+          "title": "Outbound TCP Connections (tcp_connect)",
+          "datasource": {"type": "loki", "uid": "loki"},
+          "gridPos": {"h": 10, "w": 12, "x": 0, "y": 10},
+          "options": {
+            "showTime": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true,
+            "wrapLogMessage": true
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{namespace=\"monitoring\", app=\"tetragon\", container=\"export-stdout\"} |= \"workload-tcp-connect\" | json | process_kprobe_process_pod_pod_labels_user=~\"$user\" | process_kprobe_process_pod_name=~\"$student_pod\" | process_kprobe_args_0_sock_arg_daddr=~\"$dest_ip\""
+            }
+          ]
+        },
+        {
+          "id": 3,
+          "type": "logs",
+          "title": "Sensitive File Access Probes (workload-sensitive-file-read)",
+          "datasource": {"type": "loki", "uid": "loki"},
+          "gridPos": {"h": 10, "w": 12, "x": 12, "y": 10},
+          "options": {
+            "showTime": true,
+            "sortOrder": "Descending",
+            "enableLogDetails": true,
+            "wrapLogMessage": true
+          },
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "{namespace=\"monitoring\", app=\"tetragon\", container=\"export-stdout\"} |= \"workload-sensitive-file-read\" | json | process_kprobe_process_pod_pod_labels_user=~\"$user\" | process_kprobe_process_pod_name=~\"$student_pod\""
+            }
+          ]
+        },
+        {
+          "id": 4,
+          "type": "bargauge",
+          "title": "Top Executed Binaries (workload)",
+          "datasource": {"type": "loki", "uid": "loki"},
+          "gridPos": {"h": 8, "w": 24, "x": 0, "y": 20},
+          "targets": [
+            {
+              "refId": "A",
+              "expr": "topk(15, sum by (process_exec_process_binary) (count_over_time({namespace=\"monitoring\", app=\"tetragon\", container=\"export-stdout\"} |= \"process_exec\" | json | process_exec_process_binary != \"\" | process_exec_process_pod_pod_labels_user=~\"$user\" | process_exec_process_pod_name=~\"$student_pod\" [$__range])))"
+            }
+          ]
+        }
+      ]
+    }

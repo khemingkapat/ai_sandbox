@@ -1,0 +1,27 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ai-sandbox-forensics-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  groups:
+    - name: ai-sandbox.forensics
+      rules:
+        - alert: TetragonDown
+          expr: up{job=~".*tetragon.*"} == 0
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Tetragon eBPF agent unreachable on {{ $labels.instance }}"
+            description: "Prometheus cannot scrape Tetragon metrics on {{ $labels.instance }} for more than 2 minutes."
+        - alert: WorkloadSensitiveFileAccess
+          expr: sum by (node, namespace) (increase(tetragon_policy_events_total{policy="workload-sensitive-file-read"}[5m])) > 0
+          for: 0m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Sensitive file access probe in {{ $labels.namespace }} on {{ $labels.node }}"
+            description: "A workload pod triggered the observe-only workload-sensitive-file-read Tetragon policy (/etc/shadow, /etc/sudoers, or /proc/1/root). Inspect Grafana Forensics Dashboard."

@@ -1,0 +1,40 @@
+# Observe-only Cilium Tetragon TracingPolicyNamespaced manifests for untrusted
+# student workloads (WP13-D). Strictly observe-only: zero enforcement actions
+# (Sigkill, Override, Signal, NotifyEnforcer are prohibited).
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: workload-tcp-connect
+  namespace: workload
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  kprobes:
+    - call: "tcp_connect"
+      syscall: false
+      args:
+        - index: 0
+          type: "sock"
+---
+apiVersion: cilium.io/v1alpha1
+kind: TracingPolicyNamespaced
+metadata:
+  name: workload-sensitive-file-read
+  namespace: workload
+  labels:
+    app.kubernetes.io/part-of: ai-sandbox-observability
+spec:
+  kprobes:
+    - call: "sys_openat"
+      syscall: true
+      args:
+        - index: 1
+          type: "string"
+      selectors:
+        - matchArgs:
+            - index: 1
+              operator: "Prefix"
+              values:
+                - "/etc/shadow"
+                - "/etc/sudoers"
+                - "/proc/1/root"

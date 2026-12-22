@@ -90,9 +90,13 @@ alloy:
           replace    = "[REDACTED]"
         }
 
-        stage.drop {
-          expression          = `(?:/healthz|/metrics)`
-          drop_counter_reason = "healthz_metrics_noise"
+        stage.match {
+          selector = "{app!=\"tetragon\"}"
+
+          stage.drop {
+            expression          = `(?:/healthz|/metrics)`
+            drop_counter_reason = "healthz_metrics_noise"
+          }
         }
 
         stage.structured_metadata {

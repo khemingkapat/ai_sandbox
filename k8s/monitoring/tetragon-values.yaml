@@ -1,0 +1,75 @@
+# Helm values for cilium/tetragon (v1.8.0) — Wave 3 eBPF Student Forensics (WP13-D)
+# Runs as a DaemonSet across all worker and GPU nodes (excluding ai-control) in
+# strictly observe-only mode, exporting workload-only PROCESS_EXEC and PROCESS_KPROBE
+# JSON events to stdout for automatic collection by Grafana Alloy into Loki (180d).
+#
+# Pre-deploy ops prerequisite: on worker/GPU nodes with host UFW enabled, allow
+# 2112/tcp ONLY from ai-worker1 / K3s pod CIDR (10.42.0.0/16), never from the
+# shared university VLAN (10.35.123.0/24).
+
+hostNetwork: true
+
+affinity:
+  nodeAffinity:
+    requiredDuringSchedulingIgnoredDuringExecution:
+      nodeSelectorTerms:
+        - matchExpressions:
+            - key: node-role.kubernetes.io/control-plane
+              operator: DoesNotExist
+
+tolerations:
+  - operator: Exists
+
+tetragonOperator:
+  enabled: true
+  replicas: 1
+  nodeSelector:
+    kubernetes.io/hostname: ai-worker1
+  tolerations:
+    - key: slinky.slurm.net/managed-node
+      operator: Equal
+      value: slurm-bridge-scheduler
+      effect: NoExecute
+  prometheus:
+    serviceMonitor:
+      enabled: false
+  resources:
+    requests:
+      cpu: 10m
+      memory: 64Mi
+    limits:
+      cpu: 250m
+      memory: 128Mi
+
+tetragon:
+  enablePolicyFilter: true
+  exportAllowList: |-
+    {"namespace":["workload"],"event_set":["PROCESS_EXEC","PROCESS_KPROBE"]}
+  exportDenyList: |-
+    {"health_check":true}
+    {"namespace":["","kube-system","services","slurm","monitoring"]}
+  exportRateLimit: 3000
+  prometheus:
+    enabled: true
+    port: 2112
+    metricsLabelFilter: "namespace,workload"
+    serviceMonitor:
+      enabled: true
+      scrapeInterval: "15s"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      cpu: 500m
+      memory: 512Mi
+
+export:
+  mode: "stdout"
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      cpu: 100m
+      memory: 128Mi
