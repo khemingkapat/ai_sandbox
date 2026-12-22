@@ -1,6 +1,6 @@
 # Unit: WP13-C — Wave 2: Centralized Logging (Loki + Alloy) & Portal Audit Trail
 
-Status: tests-locked
+Status: done
 Parent GitHub WP: #105 (Parent Epic #19)
 Exploratory? no
 
@@ -104,11 +104,22 @@ None — all 3 strategic decisions and all 9 `audit-spec` findings (4 CRITICAL, 
 
 ## Test / Verification Plan (Locked at Gate C)
 
-*To be populated and SHA-256 locked at Gate C.*
+- `portal/audit_log_test.go` — Go `-race` tests for single-line `log/slog` JSON audit schema, all 11 canonical actions on real Portal handlers, full secret/cookie/query-param redaction, `< 400` noise suppression on `/healthz`/`/metrics`/`/api/auth/verify`, and concurrency safety.
+- `tests/unit/test_logging_manifests.py` — Offline Pytest contract tests (`@pytest.mark.unit`) for `07-loki-nfs-storage.yaml`, `loki-values.yaml`, `alloy-values.yaml`, Grafana Loki datasource in `kube-prometheus-stack-values.yaml`, and Traefik v3.7 redacted JSON access logs in `portal-deployment.yaml`.
+- `tests/integration/test_observability_logs.py` — Live Stage 2 Pytest suite (`@pytest.mark.integration`) verifying Loki `/ready`, bound hybrid PVCs, Alloy DaemonSet across all schedulable Ready nodes, Grafana Loki datasource health, live LogQL streams (`slurm`, `services`, `monitoring`), and end-to-end Traefik v3.7 + Portal + Alloy token redaction with positive-control ingestion polling.
 
 ## Bolt Log (Updated at Gate D)
 
-*To be populated at Gate D.*
+- **2026-12-22 — Gate A+B Approved (`88c62f7`):** Reconciled all 4 CRITICAL and 5 WARNING `pro` Auditor findings (Traefik v3.7 query-param drop, Loki subchart disables & TSDB v13/compactor settings, hybrid `/var/loki` + `/mnt/loki-chunks` path split & `10001:10001` ownership, Alloy `controller.tolerations` + `stage.cri`, single-emission `AuditMiddleware`).
+- **2026-12-22 — Gate C Locked (`3867214`):** Wrote 3 black-box test suites, resolved all 3 blocking + 5 warning `pro` Test Auditor findings, extracted shared `nested_get` (`tests/lib/manifests.py`) and `discover_service_port`/`get_grafana_admin_creds` (`tests/lib/observability.py`), and locked Gate C via SHA-256 manifest.
+- **2026-12-22 — Construction & Live Deploy (`df925be`, `5f41143`):** Implemented Loki + Alloy Helm values, static NFS PV/PVC, Grafana Loki datasource, Traefik v3.7 JSON access logs, Portal `log/slog` audit trail, and ADR 0009 Wave 2 Addendum. Deployed live to `monitoring` (`loki` 7.7.0 / 3.6.20, `alloy`, `kube-prometheus-stack` rev 3) and `slurm` (`hpc-portal:local` + `traefik:v3.7`). Resolved Gate D `pro` Result Auditor's blocking finding (`portal/rbac.go` `synthTok.Raw` revert + Slurm `session` cookie in `portal/audit_log_test.go`).
+- **2026-12-22 — Gate D Accepted:**
+  - `check-gate-d.py`: `ok: true` (0 tampered, 0 dirty, 0 out-of-scope).
+  - Stage 1 CI: `make lint && make test-unit && make test-go && bash scripts/lint-k8s.sh` — exit `0` (86/86 unit tests, `go test -race` PASS, 43/43 K8s manifests valid).
+  - Stage 2 Live Pytest: `test_observability_logs.py` (5/5), `test_observability_isolation.py` (3/3), `test_observability_metrics.py` (4/4) — **12/12 PASSED**.
+  - `pro` Result Auditor final verdict: `🟡 WARNING` (blocking defect resolved).
 
 ### Deferred Follow-ups (Out of Scope for WP13-C)
+- **Alloy `stage.drop` narrowing:** Narrow `(?:/healthz|/metrics)` in `k8s/monitoring/alloy-values.yaml` to `2xx` / exact access-log patterns so `>= 400` probes on `/metrics` or `/healthz` are preserved in Loki.
+- **Live `hpc-portal:local` image refresh:** Rebuild & push `hpc-portal:local` to `ai-control` on next portal rollout to pick up the 1-line `portal/rbac.go` revert (`5f41143`).
 - **Legacy test-helper DRY cleanup:** Deduplicate `_run_ephemeral_pod` (`tests/integration/test_mlflow.py` & `tests/integration/test_qdrant.py`) and `_wait_pod_ready` / `_wait_for_pod_ready` (`tests/security/test_network_and_storage_isolation.py` & `tests/reliability/test_vllm_failover.py`) into `tests/lib/kube.py` in a separate housekeeping PR.
