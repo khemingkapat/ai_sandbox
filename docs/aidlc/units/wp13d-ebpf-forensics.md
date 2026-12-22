@@ -1,6 +1,6 @@
 # Unit: WP13-D — Wave 3: Kernel-Level CPE Student Forensics (eBPF Tetragon)
 
-Status: tests-locked
+Status: done
 Parent GitHub WP: #106 (Parent Epic #19)
 Exploratory? no
 
@@ -130,3 +130,19 @@ Tetragon-only avoids running two overlapping privileged eBPF engines (Tetragon +
 ## Open Questions
 
 None — all 5 CRITICAL findings and all WARNING findings from the independent `pro` Architecture Auditor have been reconciled above.
+
+## Test / Verification Plan (Locked at Gate C)
+
+- `tests/unit/test_forensics_manifests.py` — Offline Pytest contract suite (`@pytest.mark.unit`, 7 tests) verifying `tetragon-values.yaml`, `08-tetragon-policies.yaml`, `alloy-values.yaml` `stage.match` exemption, `09-forensics-dashboard.yaml`, `10-forensics-alerts.yaml`, and `docs/security/STUDENT_MONITORING_AUP_NOTICE.md`.
+- `tests/integration/test_observability_forensics.py` — Live Stage 2 Pytest suite (`@pytest.mark.integration`, 3 tests) verifying Tetragon DaemonSet placement across all schedulable non-control-plane `Ready` nodes (0 on `ai-control`), `tetragon-operator` pinning to `ai-worker1`, Prometheus scraping + Grafana forensics dashboard, non-root `UID 2000` `execve` + `tcp_connect` + pre-DAC `/etc/shadow` capture in Loki, `tetragon_policy_events_total{policy="workload-sensitive-file-read"}` Prometheus increment, and non-vacuous zero non-`workload` / `health_check` leakage.
+
+## Bolt Log (Updated at Gate D)
+
+- **2026-12-22 — Gate A+B Approved (`ed3b080`):** Reconciled all 5 CRITICAL and 10 WARNING `pro` Architecture Auditor findings (host UFW `:2112` restriction, pre-DAC `sys_openat` instead of `security_file_open`, `tetragon_policy_events_total` PromQL pinning, `metricsLabelFilter: "namespace,workload"` cardinality cap, observe-only `Post` classification, Alloy `stage.match` `/healthz|/metrics` exemption, real Tetragon JSON dashboard fields).
+- **2026-12-22 — Gate C Locked (`6e63ad2`):** Wrote offline unit (7 tests) and live integration (3 tests) suites, resolved all 4 blocking + hardening `pro` Test Auditor findings (`tetragon_policy_events_total` Prometheus delta check, dynamic runtime sentinel avoiding `/bin/sh` vacuous match, `and`→`or` policy match fix, `workload` pod `exclusive: "false"` + `automountServiceAccountToken: false` + Slinky toleration), and locked Gate C via SHA-256 manifest.
+- **2026-12-22 — Construction & Live Deploy (`47e6bc4`):** Implemented `tetragon-values.yaml`, `alloy-values.yaml` exemption, `08-tetragon-policies.yaml`, `09-forensics-dashboard.yaml`, `10-forensics-alerts.yaml`, ADR 0009 Wave 3 Addendum, and `STUDENT_MONITORING_AUP_NOTICE.md`. Deployed `alloy` rev 2 and `cilium/tetragon` `1.8.0` rev 1 live across all 5 worker+GPU nodes (`6.8` & `7.0.14` kernels) and applied narrow host UFW rules (`2112/tcp` from `10.35.123.51` and `10.42.0.0/16` only) on `ai-worker2`, `ai-worker3`, and `ai-sandbox-gpu02`.
+- **2026-12-22 — Gate D Accepted:**
+  - `check-gate-d.py`: `ok: true` (0 tampered, 0 dirty, 0 out-of-scope).
+  - Stage 1 CI: `make lint && make test-unit && make test-go && bash scripts/lint-k8s.sh` — exit `0` (`93/93` unit tests, `go test -race` PASS, `46/46` K8s manifests valid).
+  - Stage 2 Live Pytest: `test_observability_forensics.py` (3/3), `test_observability_logs.py` (5/5), `test_observability_metrics.py` (4/4), `test_observability_isolation.py` (3/3) — **15/15 PASSED**.
+  - `pro` Result Auditor final verdict: `🟢 CLEAN`.
