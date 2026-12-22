@@ -20,7 +20,7 @@ When working on a new unit and discovering that a pre-AI-DLC component (`WP01`â€
 
 1. **Do NOT silently patch it inside an unrelated feature bolt.** Mixing legacy rework into a new feature bolt recreates the 50% rework loop and blurs scope.
 2. **Pause and Isolate:** If the legacy bug blocks the current bolt, trigger the escalation rule in [`WORKING_AGREEMENT.md`](file:///home/khemi/workspace/ai_sandbox/docs/aidlc/WORKING_AGREEMENT.md) and propose a dedicated **Remediation Bolt** (`docs/aidlc/units/remediate-<component>.md`).
-3. **Expose the False Affirmation at Gate C First:** Before fixing the legacy code or manifest, write the missing boundary/integration test in `portal/` or `scripts/verify-*.sh` that proves the failure deterministically. Lock that test at Gate C, then fix the implementation.
+3. **Expose the False Affirmation at Gate C First:** Before fixing the legacy code or manifest, write the missing boundary/integration test in `portal/*_test.go` or `tests/` (`uv run pytest`) that proves the failure deterministically. Lock that test at Gate C, then fix the implementation.
 
 ---
 

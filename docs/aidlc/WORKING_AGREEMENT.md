@@ -14,9 +14,9 @@ This is a lightweight, solo adaptation of AI-DLC. Follow it for every unit of wo
 4. **Ask, then build (Gate A+B).** For any new unit, use `analyze-gap` to explain the mental model and physical data path in plain English, resolve 2-3 strategic decisions, draft the 1-page spec + plan, and run `audit-spec` (Red-Team Auditor). Don't write production code or modify cluster manifests until I approve.
 4. **Comprehensive Criteria Rule:** Every unit spec must define: (a) primary happy path, (b) at least one failure/boundary rejection case (negative proof), and (c) integration verification with existing services.
 5. **Dual-Path Testing (Gate C):**
-   - **Stage 1 (Cloud fast checks):** `go test -race`, `golangci-lint`, `bash -n`, `kubeconform`.
-   - **Stage 2 (In-Cluster hardware verification):** Locked verification scripts (`scripts/verify-*.sh` or `test-student-golden-path.sh`) run on the live cluster (concurrency = 1 to protect the single NVIDIA L40 GPU).
-   Approved Gate C tests/probes are locked via SHA-256 manifest; the harness interceptor enforces that test files cannot be modified during construction.
+   - **Stage 1 (Cloud fast checks):** `make lint` (`ruff`, `pyright`, `bash -n`, `go vet`, `golangci-lint`), `make test-unit` (`uv run pytest -m unit`), `make test-go` (`go test -race`), and `scripts/lint-k8s.sh` (`kubeconform` + `kube-linter`).
+   - **Stage 2 (In-Cluster hardware verification):** Locked `pytest` suites under `tests/` (`integration`, `e2e`, `security`, `reliability`, `gpu`) run via `uv run pytest` on the live cluster (`concurrency = 1` to protect the single NVIDIA L40 GPU). Never add `scripts/verify-*.sh` bash probes; reuse `tests/conftest.py` and `tests/lib/` first.
+   Approved Gate C tests are locked via SHA-256 manifest; the harness interceptor enforces that test files cannot be modified during construction.
 6. **Tiered Model Strategy (Capability Tiers):**
    - **Phase 1 (Inception & Audit):** Use a **High-Capability Reasoning Model** (Flagship / Frontier Tier) for deep architectural stress testing, edge case detection, and boundary validation.
    - **Phase 2 & 3 (Test Locking & Construction):** Use a **Fast Execution / Workhorse Model** (High Throughput / Low Latency Tier) for token-efficient, fast test writing, precise file edits, and rapid implementation loops.
@@ -41,9 +41,9 @@ This is a lightweight, solo adaptation of AI-DLC. Follow it for every unit of wo
 ### Phase 2: Construction (the bolt)
 
 - **Model Tier:** Fast Execution / Workhorse Tier.
-1. **Tests / Verification Probes first:**
-   - For **Go portal / code logic**, agent writes automated unit tests (`go test`) derived from acceptance criteria.
-   - For **Kubernetes / Slurm / Infrastructure**, agent writes or updates verification probes (`scripts/verify-<unit>.sh`).
+1. **Tests first:**
+   - For **Go portal / code logic**, agent writes automated unit tests (`portal/*_test.go`, `go test -race`) derived from acceptance criteria.
+   - For **Kubernetes / Slurm / Infrastructure / E2E / Security**, agent writes or updates `pytest` tests under `tests/` (`unit`, `integration`, `e2e`, `security`, `reliability`), reusing `tests/conftest.py` and `tests/lib/` modules first. Never create `scripts/verify-*.sh` bash probes.
    - Agent confirms tests fail for the right reason (not syntax/import bugs) and provides negative proof.
    - **Gate C (me):** Interactive checkpoint via `lock_tests`. Generates SHA-256 hash manifest. Harness interceptor activates to block any file edits to locked tests.
 2. **Implement:**
@@ -94,16 +94,16 @@ Short, concrete, current. A page per unit is plenty. If a doc isn't being read o
 ## Project-specific notes
 
 - **Test command(s):**
-  - **Go Portal (`portal/`):** `cd portal && go test -v ./...`
-  - **End-to-End Student Golden Path:** `bash scripts/test-student-golden-path.sh`
-  - **Component Verification Suites:**
-    - LLM Inference & QoS: `bash scripts/verify-llm.sh`
-    - MLflow Tracking: `bash scripts/verify-mlflow.sh`
-    - Network & Security Baseline: `bash scripts/verify-security.sh` and `bash scripts/verify-isolation.sh`
-    - Shared Storage & Permissions: `bash scripts/verify-storage.sh`
-    - Slinky / Slurm Infrastructure: `bash scripts/verify-infrastructure.sh`
+  - **Go Portal (`portal/`):** `make test-go` (`cd portal && go vet ./... && golangci-lint run && go test -race -v ./...`)
+  - **Stage 1 Offline Python Unit & Manifest Tests:** `make test-unit` (`uv run pytest -m unit`)
+  - **Stage 2 Live Suites (requires reachable cluster):**
+    - All non-destructive live suites: `make test-all-live`
+    - Integration suites: `make test-integration` (or targeted `uv run pytest tests/integration/test_<name>.py`)
+    - Security suites: `make test-security` (`uv run pytest -m security`)
+    - End-to-End Student Golden Path: `uv run pytest tests/e2e/test_student_golden_path.py`
+    - Reliability / Failover: `uv run pytest -m reliability`
 - **Lint/format/type-check commands:**
-  - **Go Portal:** `cd portal && go vet ./... && golangci-lint run`
+  - **All Linters:** `make lint` (`uv run ruff check tests/`, `uv run pyright`, `bash -n scripts/*.sh`, `go vet`, `golangci-lint`)
 - **Areas needing extra care:**
   - **Heterogeneous Dual-GPU Split (ADR 0008):** `ai-sandbox-gpu-vm` (NVIDIA L40, `gpu-role=inference`) is dedicated 100% to central `vllm` in `services`; `ai-sandbox-gpu02` (RTX 3060 Ti, `gpu-role=compute`, `12Gi` memory cap) runs exclusive `slurm-worker-slurmd-gpu-0` (`batch-gpu`, `nvidia.com/gpu: 1`, no time-slicing). Stage 2 hardware probes remain `concurrency = 1` and respect `CLUSTER_GPU_MAINTENANCE`.
   - **Storage & UID/GID isolation:** Interactive pods in `workload` namespace must strictly use scoped `subPath` mounts and non-root `PodSecurityContext` (never expose root `/mnt/storage` or `/mnt/storage/mlflow` to student pods).

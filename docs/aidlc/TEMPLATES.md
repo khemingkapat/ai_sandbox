@@ -91,8 +91,8 @@ Concrete, testable examples. Must include happy path, failure/boundary case, and
 Questions for me, with answers recorded here once resolved.
 
 ## Test / Verification plan (Locked at Gate C)
-- Stage 1 (Cloud fast checks): `go test`, `bash -n`, etc.
-- Stage 2 (In-Cluster hardware checks): `scripts/verify-*.sh` probes.
+- Stage 1 (Cloud fast checks): `make lint`, `make test-unit` (`uv run pytest -m unit`), `make test-go` (`go test -race`).
+- Stage 2 (In-Cluster hardware checks): `uv run pytest` suites under `tests/` (`integration`, `e2e`, `security`, `reliability`, `gpu`).
 
 ## Bolt log (Updated at Gate D)
 - <date>: <what was done, result, assumptions, decisions needed>
