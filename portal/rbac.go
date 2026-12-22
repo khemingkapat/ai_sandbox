@@ -178,7 +178,6 @@ func UnifiedJWTMiddleware(verifier *UnifiedJWTVerifier) echo.MiddlewareFunc {
 						"prj": "project1",
 					}
 					synthTok := jwt.NewWithClaims(jwt.SigningMethodHS256, synthClaims)
-					synthTok.Raw = tokenStr
 					c.Set("user", synthTok)
 				}
 			}

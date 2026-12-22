@@ -584,12 +584,27 @@ func TestAuditMiddleware_RealHandlers_SessionsAndSlurmJobs(t *testing.T) {
 	origIdentityMgr := identityManager
 	origSM := sessionManager
 	origScanApps := scanAppsFunc
+	origJWTKeyPath := jwtKeyPath
+	origTokenLifespan := tokenLifespan
 	defer func() {
 		slurmRestURL = origSlurmURL
 		identityManager = origIdentityMgr
 		sessionManager = origSM
 		scanAppsFunc = origScanApps
+		jwtKeyPath = origJWTKeyPath
+		tokenLifespan = origTokenLifespan
 	}()
+
+	slurmKeyFile := filepath.Join(t.TempDir(), "slurm_hs256.key")
+	if err := os.WriteFile(slurmKeyFile, []byte("wp13c-test-slurm-signing-key-32b"), 0o600); err != nil {
+		t.Fatalf("failed to write temp slurm key: %v", err)
+	}
+	jwtKeyPath = slurmKeyFile
+	tokenLifespan = 1800
+	slurmSessionJWT, err := makeSlurmToken("65070501234", "project1")
+	if err != nil {
+		t.Fatalf("failed to mint Slurm session JWT: %v", err)
+	}
 
 	slurmRestURL = slurmStub.URL
 	identityManager = nil
@@ -672,6 +687,7 @@ func TestAuditMiddleware_RealHandlers_SessionsAndSlurmJobs(t *testing.T) {
 	req = httptest.NewRequest(http.MethodPost, "/jobs/submit", strings.NewReader(`{"script_path":"train.slurm"}`))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+studentJWT)
+	req.AddCookie(&http.Cookie{Name: "session", Value: slurmSessionJWT})
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
@@ -694,6 +710,7 @@ func TestAuditMiddleware_RealHandlers_SessionsAndSlurmJobs(t *testing.T) {
 	buf.Reset()
 	req = httptest.NewRequest(http.MethodDelete, "/jobs/101", nil)
 	req.Header.Set("Authorization", "Bearer "+studentJWT)
+	req.AddCookie(&http.Cookie{Name: "session", Value: slurmSessionJWT})
 	rec = httptest.NewRecorder()
 	e.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
