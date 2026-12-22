@@ -7,7 +7,6 @@ Alertmanager -> Mailpit SMTP email delivery.
 
 from __future__ import annotations
 
-import base64
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
@@ -18,70 +17,20 @@ import pytest
 
 from tests.lib.config import ClusterConfig
 from tests.lib.kube import KubeClient
+from tests.lib.observability import (
+    MONITORING_NS,
+    discover_service_port,
+    get_grafana_admin_creds,
+)
 
 pytestmark = pytest.mark.integration
 
-MONITORING_NS = "monitoring"
 SLURM_OPENMETRICS_PATHS = (
     "/metrics/jobs",
     "/metrics/nodes",
     "/metrics/partitions",
     "/metrics/scheduler",
 )
-
-
-def _discover_service_port(
-    kube: KubeClient,
-    *,
-    namespace: str,
-    label_selector: str,
-    default_name: str,
-    default_port: int,
-) -> tuple[str, int]:
-    """Locate a Service by label selector and return `(svc/<name>, port)`.
-
-    Args:
-        kube: Reachable Kubernetes CLI client.
-        namespace: Namespace containing the Service.
-        label_selector: Label selector matching the target Service.
-        default_name: Fallback Service name if selector lookup returns empty.
-        default_port: Fallback Service port when ports list is empty.
-
-    Returns:
-        Tuple of (`'svc/<name>'`, service port integer).
-    """
-    data = kube.get_json("services", namespace=namespace, label_selector=label_selector)
-    items: list[dict[str, Any]] = data.get("items") or []
-    if not items:
-        return f"svc/{default_name}", default_port
-    svc = items[0]
-    name = str(svc["metadata"]["name"])
-    ports = svc.get("spec", {}).get("ports") or []
-    port = int(ports[0]["port"]) if ports else default_port
-    return f"svc/{name}", port
-
-
-def _get_grafana_admin_creds(kube: KubeClient) -> tuple[str, str]:
-    """Read and base64-decode Grafana admin credentials from its K8s Secret.
-
-    Args:
-        kube: Reachable Kubernetes CLI client.
-
-    Returns:
-        Tuple of `(username, password)`.
-    """
-    secrets = kube.get_json(
-        "secrets",
-        namespace=MONITORING_NS,
-        label_selector="app.kubernetes.io/name=grafana",
-    ).get("items") or []
-    for secret in secrets:
-        data = secret.get("data") or {}
-        if "admin-user" in data and "admin-password" in data:
-            user = base64.b64decode(data["admin-user"]).decode("utf-8")
-            password = base64.b64decode(data["admin-password"]).decode("utf-8")
-            return user, password
-    pytest.fail("Could not locate Grafana admin Secret with admin-user/admin-password.")
 
 
 def _prometheus_query(client: httpx.Client, promql: str) -> list[dict[str, Any]]:
@@ -108,7 +57,7 @@ def test_prometheus_targets_up(kube: KubeClient, cluster_cfg: ClusterConfig) -> 
         kube: Reachable Kubernetes CLI client.
         cluster_cfg: Active cluster configuration.
     """
-    svc_ref, svc_port = _discover_service_port(
+    svc_ref, svc_port = discover_service_port(
         kube,
         namespace=MONITORING_NS,
         label_selector="app.kubernetes.io/name=prometheus",
@@ -170,7 +119,7 @@ def test_promql_live_node_and_gpu_series(kube: KubeClient, cluster_cfg: ClusterC
         kube: Reachable Kubernetes CLI client.
         cluster_cfg: Active cluster configuration.
     """
-    svc_ref, svc_port = _discover_service_port(
+    svc_ref, svc_port = discover_service_port(
         kube,
         namespace=MONITORING_NS,
         label_selector="app.kubernetes.io/name=prometheus",
@@ -207,8 +156,8 @@ def test_grafana_dashboards_and_prometheus_datasource(kube: KubeClient) -> None:
     Args:
         kube: Reachable Kubernetes CLI client.
     """
-    username, password = _get_grafana_admin_creds(kube)
-    svc_ref, svc_port = _discover_service_port(
+    username, password = get_grafana_admin_creds(kube)
+    svc_ref, svc_port = discover_service_port(
         kube,
         namespace=MONITORING_NS,
         label_selector="app.kubernetes.io/name=grafana",
@@ -259,7 +208,7 @@ def test_alertmanager_to_mailpit_email_delivery(kube: KubeClient) -> None:
     Args:
         kube: Reachable Kubernetes CLI client.
     """
-    am_ref, am_port = _discover_service_port(
+    am_ref, am_port = discover_service_port(
         kube,
         namespace=MONITORING_NS,
         label_selector="app.kubernetes.io/name=alertmanager",

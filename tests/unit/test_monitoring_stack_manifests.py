@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 import yaml
 
-from tests.lib.manifests import has_exact_toleration, load_yaml_docs
+from tests.lib.manifests import has_exact_toleration, load_yaml_docs, nested_get
 
 pytestmark = pytest.mark.unit
 
@@ -36,24 +36,6 @@ CONTROL_PLANE_COMPONENT_PATHS: tuple[tuple[str, ...], ...] = (
 )
 
 _DURATION_RE = re.compile(r"^(\d+)(s|m|h)$")
-
-
-def _nested_get(mapping: dict[str, Any], path: tuple[str, ...]) -> dict[str, Any]:
-    """Traverse nested dictionaries by key path, returning an empty dict if missing.
-
-    Args:
-        mapping: Root dictionary to traverse.
-        path: Sequence of nested keys.
-
-    Returns:
-        Target dictionary at `path`, or an empty dict if any segment is missing.
-    """
-    current: Any = mapping
-    for key in path:
-        if not isinstance(current, dict):
-            return {}
-        current = current.get(key)
-    return current if isinstance(current, dict) else {}
 
 
 def _duration_to_seconds(raw: object) -> int | None:
@@ -133,7 +115,7 @@ def test_monitoring_control_plane_pinned_to_worker1_with_slinky_toleration(
         stack_values: Parsed `kube-prometheus-stack-values.yaml` mapping.
         component_path: Nested key path to the component configuration block.
     """
-    section = _nested_get(stack_values, component_path)
+    section = nested_get(stack_values, component_path)
     joined = ".".join(component_path)
     assert section, f"Missing component block '{joined}' in kube-prometheus-stack-values.yaml"
 
@@ -154,7 +136,7 @@ def test_prometheus_tsdb_uses_local_path_retention_and_wide_selectors(
     Args:
         stack_values: Parsed `kube-prometheus-stack-values.yaml` mapping.
     """
-    prom_spec = _nested_get(stack_values, ("prometheus", "prometheusSpec"))
+    prom_spec = nested_get(stack_values, ("prometheus", "prometheusSpec"))
     assert prom_spec.get("retention") == "30d"
     assert prom_spec.get("retentionSize") == "15GB"
 
@@ -167,7 +149,7 @@ def test_prometheus_tsdb_uses_local_path_retention_and_wide_selectors(
             f"prometheus.prometheusSpec.{selector_flag} must be false"
         )
 
-    pvc_spec = _nested_get(prom_spec, ("storageSpec", "volumeClaimTemplate", "spec"))
+    pvc_spec = nested_get(prom_spec, ("storageSpec", "volumeClaimTemplate", "spec"))
     storage_class = str(pvc_spec.get("storageClassName") or "")
     assert storage_class == "local-path", (
         f"Prometheus TSDB must use local-path storageClassName (got {storage_class!r})"
@@ -217,7 +199,7 @@ def test_grafana_stateless_subpath_hardening_and_dashboard_sidecar(
     Args:
         stack_values: Parsed `kube-prometheus-stack-values.yaml` mapping.
     """
-    grafana = _nested_get(stack_values, ("grafana",))
+    grafana = nested_get(stack_values, ("grafana",))
     persistence = grafana.get("persistence") or {}
     assert persistence.get("enabled") is False, "grafana.persistence.enabled must be false"
 
@@ -242,7 +224,7 @@ def test_grafana_stateless_subpath_hardening_and_dashboard_sidecar(
         "Grafana user self sign-up must be disabled"
     )
 
-    dashboards = _nested_get(grafana, ("sidecar", "dashboards"))
+    dashboards = nested_get(grafana, ("sidecar", "dashboards"))
     assert dashboards.get("enabled") is True
     assert dashboards.get("label") == "grafana_dashboard"
     assert str(dashboards.get("labelValue")) == "1"
@@ -260,9 +242,9 @@ def test_alertmanager_watchdog_null_route_fast_group_wait_and_mailpit_smtp(
     Args:
         stack_values: Parsed `kube-prometheus-stack-values.yaml` mapping.
     """
-    am = _nested_get(stack_values, ("alertmanager",))
-    am_spec = _nested_get(am, ("alertmanagerSpec",))
-    am_cfg = _nested_get(am, ("config",))
+    am = nested_get(stack_values, ("alertmanager",))
+    am_spec = nested_get(am, ("alertmanagerSpec",))
+    am_cfg = nested_get(am, ("config",))
 
     secrets = am_spec.get("secrets") or []
     volumes = am_spec.get("volumes") or []

@@ -1,6 +1,6 @@
 # Unit: WP13-C — Wave 2: Centralized Logging (Loki + Alloy) & Portal Audit Trail
 
-Status: approved
+Status: tests-locked
 Parent GitHub WP: #105 (Parent Epic #19)
 Exploratory? no
 
@@ -61,7 +61,11 @@ Eliminate ephemeral container log loss by deploying centralized, 180-day (full-s
 | `portal/rbac.go` | Modify | Call `SetAuditEvent` on `401`/`302` (`UnifiedJWTMiddleware`), `403` (`RequireRole`), and `403` (`TenantIsolationMiddleware`) |
 | `portal/labs.go` | Modify | Call `SetAuditEvent` on lab launch (`handleLaunchLab`) and lab clone (`handleCloneLab`) |
 | `portal/audit_log_test.go` | Create | Gate C Go unit tests (`-race`) for single-line JSON schema, canonical actions, `/healthz`+`/metrics`+`/api/auth/verify` `< 400` suppression, and full secret/query-param/cookie redaction |
+| `tests/lib/manifests.py` | Modify | Extract shared `nested_get` helper for nested YAML dict traversal |
+| `tests/lib/observability.py` | Create | Extract shared `discover_service_port` and `get_grafana_admin_creds` helpers for observability integration suites |
+| `tests/unit/test_monitoring_stack_manifests.py` | Modify | Reuse `nested_get` from `tests/lib/manifests.py` |
 | `tests/unit/test_logging_manifests.py` | Create | Gate C offline Pytest manifest contract tests for Loki, Alloy, NFS PV/PVC, Grafana Loki datasource, and Traefik v3.7 accesslog + redaction flags |
+| `tests/integration/test_observability_metrics.py` | Modify | Reuse `discover_service_port` and `get_grafana_admin_creds` from `tests/lib/observability.py` |
 | `tests/integration/test_observability_logs.py` | Create | Gate C live Stage 2 Pytest suite for Loki readiness, bound PVCs, Alloy DaemonSet coverage, Grafana Loki datasource, LogQL search across namespaces, and negative JWT leakage check |
 | `docs/aidlc/UNITS.md` | Modify | Gate D closure only: add `WP13-C` row as `done` |
 
@@ -104,3 +108,6 @@ None — all 3 strategic decisions and all 9 `audit-spec` findings (4 CRITICAL, 
 ## Bolt Log (Updated at Gate D)
 
 *To be populated at Gate D.*
+
+### Deferred Follow-ups (Out of Scope for WP13-C)
+- **Legacy test-helper DRY cleanup:** Deduplicate `_run_ephemeral_pod` (`tests/integration/test_mlflow.py` & `tests/integration/test_qdrant.py`) and `_wait_pod_ready` / `_wait_for_pod_ready` (`tests/security/test_network_and_storage_isolation.py` & `tests/reliability/test_vllm_failover.py`) into `tests/lib/kube.py` in a separate housekeeping PR.
