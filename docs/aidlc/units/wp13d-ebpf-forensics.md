@@ -1,6 +1,6 @@
 # Unit: WP13-D — Wave 3: Kernel-Level CPE Student Forensics (eBPF Tetragon)
 
-Status: approved
+Status: tests-locked
 Parent GitHub WP: #106 (Parent Epic #19)
 Exploratory? no
 
