@@ -12,7 +12,7 @@ import pytest
 
 from tests.lib.auth import decode_jwt_payload, mint_hs256_jwt
 from tests.lib.config import DEFAULT_DEV_JWT_SECRET, ClusterConfig
-from tests.lib.kube import KubeClient
+from tests.lib.kube import KubeClient, is_pod_ready
 from tests.lib.manifests import extract_flag_value, has_exact_toleration, parse_k8s_memory_gi
 
 pytestmark = pytest.mark.unit
@@ -99,6 +99,7 @@ def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
         "PORTAL_URL": "https://portal.test",
         "TLS_VERIFY": "true",
         "CLUSTER_GPU_MAINTENANCE": "1",
+        "REQUIRE_CLUSTER": "1",
     }
 
     # Act
@@ -109,6 +110,7 @@ def test_cluster_config_parses_env_overrides(tmp_path: Path) -> None:
     assert cfg.portal_url == "https://portal.test"
     assert cfg.tls_verify is True
     assert cfg.gpu_maintenance is True
+    assert cfg.require_cluster is True
 
 
 def test_mint_hs256_jwt_round_trips_unified_claims() -> None:
@@ -213,3 +215,114 @@ def test_kube_client_is_reachable_returns_false_on_nonzero_exit() -> None:
     runner = _FakeRunner(returncode=1, stderr="connection refused")
     kube = KubeClient(runner=runner)
     assert kube.is_reachable() is False
+
+
+class _SequenceRunner:
+    """CommandRunner double returning a sequence of canned responses."""
+
+    def __init__(self, responses: list[tuple[int, str, str]]) -> None:
+        """Initialize with ordered `(returncode, stdout, stderr)` tuples.
+
+        Args:
+            responses: Queue of responses popped on each `run()` call.
+        """
+        self._responses = list(responses)
+
+    def run(
+        self,
+        cmd: Sequence[str],
+        *,
+        env: dict[str, str] | None = None,
+        timeout: float | None = None,
+    ) -> subprocess.CompletedProcess[str]:
+        """Return the next canned `CompletedProcess` result.
+
+        Args:
+            cmd: Command argv sequence.
+            env: Unused environment mapping.
+            timeout: Unused timeout value.
+
+        Returns:
+            Popped `CompletedProcess` instance.
+        """
+        rc, out, err = self._responses.pop(0)
+        return subprocess.CompletedProcess(list(cmd), rc, stdout=out, stderr=err)
+
+
+def test_is_pod_ready_requires_running_phase_and_ready_condition() -> None:
+    """Verify is_pod_ready rejects Running pods whose Ready condition is False."""
+    ready_pod = {
+        "status": {
+            "phase": "Running",
+            "conditions": [{"type": "Ready", "status": "True"}],
+        }
+    }
+    unready_pod = {
+        "status": {
+            "phase": "Running",
+            "conditions": [{"type": "Ready", "status": "False"}],
+        }
+    }
+    pending_pod = {
+        "status": {
+            "phase": "Pending",
+            "conditions": [{"type": "Ready", "status": "True"}],
+        }
+    }
+
+    assert is_pod_ready(ready_pod) is True
+    assert is_pod_ready(unready_pod) is False
+    assert is_pod_ready(pending_pod) is False
+
+
+def test_kube_client_namespace_exists_checks_list_and_propagates_errors() -> None:
+    """Verify namespace_exists distinguishes missing namespaces from API failures."""
+    ns_list = json.dumps({"items": [{"metadata": {"name": "slurm"}}]})
+    kube = KubeClient(runner=_FakeRunner(stdout=ns_list))
+    assert kube.namespace_exists("slurm") is True
+    assert kube.namespace_exists("services") is False
+
+    err_kube = KubeClient(runner=_FakeRunner(returncode=1, stderr="Forbidden"))
+    with pytest.raises(RuntimeError, match="Forbidden"):
+        err_kube.namespace_exists("services")
+
+
+def test_kube_client_find_pods_handles_terminating_fallback_notfound_and_errors() -> None:
+    """Verify find_pods filters terminating pods, falls back, and raises on RBAC errors."""
+    # Label query returns one terminating pod + one active pod -> only active returned.
+    labeled = json.dumps(
+        {
+            "items": [
+                {"metadata": {"name": "p-old", "deletionTimestamp": "2026-01-01T00:00:00Z"}},
+                {"metadata": {"name": "p-new"}},
+            ]
+        }
+    )
+    kube_active = KubeClient(runner=_SequenceRunner([(0, labeled, "")]))
+    assert [p["metadata"]["name"] for p in kube_active.find_pods("slurm", "p")] == ["p-new"]
+
+    # Empty label query falls back to direct pod name lookup.
+    direct = json.dumps({"metadata": {"name": "mariadb-0"}})
+    kube_direct = KubeClient(
+        runner=_SequenceRunner([(0, json.dumps({"items": []}), ""), (0, direct, "")])
+    )
+    assert [p["metadata"]["name"] for p in kube_direct.find_pods("slurm", "mariadb-0")] == [
+        "mariadb-0"
+    ]
+
+    # NotFound on fallback returns empty list cleanly.
+    kube_missing = KubeClient(
+        runner=_SequenceRunner(
+            [(0, json.dumps({"items": []}), ""), (1, "", 'Error from server (NotFound): pods "x"')]
+        )
+    )
+    assert kube_missing.find_pods("slurm", "x") == []
+
+    # Non-NotFound error on fallback propagates as RuntimeError.
+    kube_forbidden = KubeClient(
+        runner=_SequenceRunner(
+            [(0, json.dumps({"items": []}), ""), (1, "", "Error from server (Forbidden)")]
+        )
+    )
+    with pytest.raises(RuntimeError, match="Forbidden"):
+        kube_forbidden.find_pods("slurm", "x")

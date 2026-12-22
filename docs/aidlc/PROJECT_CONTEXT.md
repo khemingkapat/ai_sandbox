@@ -23,6 +23,6 @@ Turnkey, browser-accessible university AI engineering platform providing on-dema
 - **Network & Trust Boundaries:** 3 namespaces — `slurm` (control plane), `services` (vLLM, MLflow, Postgres, Qdrant, Registry), `workload` (untrusted student pods). CNI NetworkPolicies block student access to host networks, MariaDB (3306), and Postgres (5432). External traffic enters via Traefik; `/api/v1/telemetry/*` and `/admin` are admin/portal-only.
 
 ## Verification & Dev Commands
-- **Stage 1 (Local / Cloud CI):** `cd portal && go vet ./... && golangci-lint run && go test -race -v ./...` and `bash -n scripts/*.sh`
-- **Stage 2 (In-Cluster Hardware Probes, `concurrency=1`):** `scripts/test-student-golden-path.sh`, `scripts/verify-gpu02.sh`, `scripts/verify-unified-jwt.sh`, `scripts/verify-lab-launcher.sh`, `scripts/verify-llm.sh`, `scripts/verify-mlflow.sh`, `scripts/verify-qdrant.sh`, `scripts/verify-starter-labs.sh`, `scripts/verify-security.sh`
+- **Stage 1 (Local / Cloud CI):** `make lint && make test-unit && make test-go` (`ruff`, `pyright`, `bash -n scripts/*.sh`, `go vet`, `golangci-lint`, `uv run pytest -m unit`, `go test -race -v ./...`)
+- **Stage 2 (In-Cluster Pytest Suites, `concurrency=1`):** `make test-integration`, `make test-security`, `make test-all-live`, or targeted `uv run pytest tests/<suite>/test_<name>.py` (all shared fixtures in `tests/conftest.py` and helpers in `tests/lib/`)
 - **Local LMS Demo:** `python3 scripts/mock-lms.py` (`http://localhost:9090`, dev HS256 SSO demo only — never deployed in K8s)

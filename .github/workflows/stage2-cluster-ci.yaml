@@ -28,18 +28,26 @@ jobs:
         with:
           enable-cache: true
 
-      - name: Verify Cluster State and Hardware
+      - name: Pre-Flight Cluster Health & GPU Gate (uv + pytest)
         env:
-          CLUSTER_GPU_MAINTENANCE: ${{ vars.CLUSTER_GPU_MAINTENANCE || 'false' }}
-        run: |
-          bash scripts/verify-ci-hardware.sh
-
-      - name: Run Live Auth & Labs Integration Tests (uv + pytest)
-        env:
+          REQUIRE_CLUSTER: "1"
           CLUSTER_GPU_MAINTENANCE: ${{ vars.CLUSTER_GPU_MAINTENANCE || 'false' }}
         run: |
           mkdir -p reports
-          uv run --frozen pytest tests/integration/test_auth_and_labs.py \
+          uv run --frozen pytest tests/integration/test_cluster_preflight.py \
+            --junitxml=reports/preflight.xml
+
+      - name: Run Live Cluster Integration & Security Suites (uv + pytest)
+        env:
+          REQUIRE_CLUSTER: "1"
+          CLUSTER_GPU_MAINTENANCE: ${{ vars.CLUSTER_GPU_MAINTENANCE || 'false' }}
+        run: |
+          uv run --frozen pytest \
+            tests/integration/test_storage.py \
+            tests/security/test_network_and_storage_isolation.py \
+            tests/integration/test_gpu_compute_and_split.py \
+            tests/integration/test_llm_gateway.py \
+            tests/integration/test_auth_and_labs.py \
             --html=reports/integration.html --self-contained-html \
             --junitxml=reports/integration.xml
 

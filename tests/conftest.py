@@ -49,9 +49,10 @@ def kube(cluster_cfg: ClusterConfig) -> KubeClient:
     """
     client = KubeClient(kubeconfig=cluster_cfg.kubeconfig)
     if not client.is_reachable():
-        pytest.skip(
-            "Kubernetes cluster is unreachable. Start VPN + `ptunnel` or set KUBECONFIG."
-        )
+        msg = "Kubernetes cluster is unreachable. Start VPN + `ptunnel` or set KUBECONFIG."
+        if cluster_cfg.require_cluster:
+            pytest.fail(msg)
+        pytest.skip(msg)
     return client
 
 

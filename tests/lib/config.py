@@ -40,6 +40,7 @@ class ClusterConfig:
         jwt_secret: Shared HS256 secret used by dev/test JWT minting.
         tls_verify: Whether `httpx` verifies TLS certificates on Portal calls.
         gpu_maintenance: Whether the L40 inference GPU is intentionally offline.
+        require_cluster: When True (e.g. Stage 2 CI), fail instead of skipping if unreachable.
     """
 
     repo_root: Path
@@ -52,6 +53,7 @@ class ClusterConfig:
     jwt_secret: str = DEFAULT_DEV_JWT_SECRET
     tls_verify: bool = False
     gpu_maintenance: bool = False
+    require_cluster: bool = False
 
     @classmethod
     def from_env(
@@ -82,4 +84,5 @@ class ClusterConfig:
             jwt_secret=env.get("UNIVERSITY_JWT_SECRET", DEFAULT_DEV_JWT_SECRET),
             tls_verify=_parse_bool(env.get("TLS_VERIFY"), default=False),
             gpu_maintenance=_parse_bool(env.get("CLUSTER_GPU_MAINTENANCE"), default=False),
+            require_cluster=_parse_bool(env.get("REQUIRE_CLUSTER"), default=False),
         )
