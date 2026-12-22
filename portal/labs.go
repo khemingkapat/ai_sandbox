@@ -301,6 +301,8 @@ func handleLaunchLab(c echo.Context) error {
 	}
 
 	targetURL := fmt.Sprintf("%slab/tree/labs/%s", basePath, relPath)
+	SetAuditIdentity(c, username, role)
+	SetAuditEvent(c, "lab_launch", relPath)
 	return c.Redirect(http.StatusFound, targetURL)
 }
 
@@ -411,7 +413,7 @@ func copyModuleDir(canonicalRoot, srcDir, dstDir string, uid, gid int) error {
 
 // handleCloneLab copies a flat notebook (or nested module folder) from LABS_DIR into projects/<active_project>/my_labs/.
 func handleCloneLab(c echo.Context) error {
-	username, project, _, err := resolveActiveUserAndProject(c)
+	username, project, role, err := resolveActiveUserAndProject(c)
 	if err != nil {
 		return c.JSON(http.StatusUnauthorized, map[string]string{"error": "Unauthorized"})
 	}
@@ -475,6 +477,8 @@ func handleCloneLab(c echo.Context) error {
 		clonedRel = filepath.ToSlash(filepath.Join("my_labs", relToMyLabs))
 	}
 
+	SetAuditIdentity(c, username, role)
+	SetAuditEvent(c, "lab_clone", relPath)
 	return c.JSON(http.StatusOK, map[string]interface{}{
 		"status":      "cloned",
 		"lab":         relPath,

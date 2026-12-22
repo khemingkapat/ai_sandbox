@@ -143,7 +143,7 @@ func main() {
 	portalMetrics := NewPortalMetrics(telemetryScraper)
 
 	e := echo.New()
-	e.Use(middleware.Logger())
+	e.Use(AuditMiddleware(nil))
 	e.Use(middleware.Recover())
 	e.Use(portalMetrics.Middleware())
 

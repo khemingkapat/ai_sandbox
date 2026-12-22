@@ -145,11 +145,20 @@ grafana:
     users:
       allow_sign_up: false
   sidecar:
+    datasources:
+      enabled: true
     dashboards:
       enabled: true
       label: grafana_dashboard
       labelValue: "1"
       searchNamespace: monitoring
+  additionalDataSources:
+    - name: Loki
+      uid: loki
+      type: loki
+      access: proxy
+      isDefault: false
+      url: http://loki.monitoring.svc.cluster.local:3100
   serviceMonitor:
     path: /grafana/metrics
   resources:

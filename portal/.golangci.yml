@@ -20,6 +20,7 @@ linters-settings:
   goconst:
     min-len: 3
     min-occurrences: 10
+    ignore-tests: true
 
 issues:
   exclude-use-default: false

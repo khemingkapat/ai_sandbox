@@ -108,3 +108,22 @@ def has_exact_toleration(
         ):
             return True
     return False
+
+
+def nested_get(mapping: dict[str, Any], path: Sequence[str]) -> dict[str, Any]:
+    """Traverse nested dictionaries by key path, returning an empty dict if missing.
+
+    Args:
+        mapping: Root dictionary to traverse.
+        path: Sequence of nested keys.
+
+    Returns:
+        Target dictionary at `path`, or an empty dict if any segment is missing
+        or not a dict.
+    """
+    current: Any = mapping
+    for key in path:
+        if not isinstance(current, dict):
+            return {}
+        current = current.get(key)
+    return current if isinstance(current, dict) else {}
