@@ -68,5 +68,6 @@ spec:
                     psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
                       "DELETE FROM traces WHERE id IN (SELECT id FROM traces ORDER BY start_time ASC LIMIT GREATEST(1, (SELECT COUNT(*) / 5 FROM traces)));"
                   fi
-                  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
-                    "VACUUM ANALYZE traces; VACUUM ANALYZE spans;"
+                  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+                    -c "VACUUM ANALYZE traces;" \
+                    -c "VACUUM ANALYZE spans;"
