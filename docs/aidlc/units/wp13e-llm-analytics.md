@@ -133,4 +133,19 @@ Student ──▶ Traefik websecure :443 (/v1) ──▶ LiteLLM (services, ai-w
 
 ## 5. Bolt Log
 
-*(Updated at Gate D closure.)*
+- **Date:** 2027-01-01
+- **Mode:** AI-DLC `milestone` (`ab` & `c` delegated to independent fresh-context reviewers; Gate D human-approved)
+- **Branch:** `feat/wp13e-llm-analytics`
+- **Commits:**
+  1. `505741b` — `docs(aidlc): approve WP13-E LLM interaction analytics unit spec`
+  2. `550a7cf` — `test(observability): lock Gate C unit and integration tests for WP13-E`
+  3. `e72fcb9` — `feat(observability): deploy WP13-E Arize Phoenix LLM interaction analytics`
+  4. `47d134c` — `fix(observability): split psql VACUUM ANALYZE statements in phoenix retention cronjob`
+- **Empirical Verification Receipts:**
+  - Stage 1: `make lint && make test-unit && make test-go && bash scripts/lint-k8s.sh` — exit `0` (`ruff`, `pyright`, `go test -race`, `108/108` unit tests, `49/49` K8s manifests + `KubeLinter 0.7.2`).
+  - Stage 2 Live: `uv run pytest tests/integration/test_observability_llm_analytics.py tests/security/test_observability_isolation.py tests/integration/test_observability_metrics.py -v` — exit `0` (`10/10` passed, including live LiteLLM → vLLM → Phoenix scrubbed & flagged trace).
+  - Live CronJob Smoke Test: `wp13e-prune-smoke` (`DELETE 0`, `VACUUM`, `VACUUM`, exit `0`).
+  - Cluster Invariants (`cluster-inspector`): All 6 nodes Ready, `ai-worker1` at `9%` CPU / `23%` RAM, `phoenix` + `phoenix-postgres` Ready on `ai-worker1`, `15Gi` `local-path` PVC Bound, 0 misplaced monitoring pods.
+- **Key Lessons Learned:**
+  - Kubernetes injects `PHOENIX_PORT=tcp://<ip>:6006` for a Service named `phoenix`; setting explicit `PHOENIX_PORT="6006"` in `12-phoenix.yaml` prevents startup parse failure.
+  - PostgreSQL wraps multi-statement `psql -c "VACUUM ANALYZE a; VACUUM ANALYZE b;"` in an implicit transaction block; separate `-c` flags are required so each `VACUUM ANALYZE` runs in autocommit mode.
