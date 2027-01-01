@@ -107,7 +107,9 @@ flowchart TD
 
 Both worker nodes carry the label `scheduler.slinky.slurm.net/external-node=true` and partition scheduling annotations, enabling `slurm-bridge` to schedule native Kubernetes pods onto them as Slurm-tracked workloads. Workload components are pinned using explicit `nodeSelector` rules: control services to `ai-control`, CPU NodeSets to `ai-worker1`, and GPU NodeSets to `ai-sandbox-gpu-vm`.
 
-> **Native Virtualization & Hardware Acceleration:** Compute workers run native Ubuntu 24.04 kernels with cgroup v2 support. The GPU worker features an attached physical datacenter accelerator (NVIDIA L40 48GB) exposed through the NVIDIA Container Toolkit (`runtimeClassName: nvidia`) and partitioned into virtual slices via the NVIDIA Kubernetes Device Plugin.
+> **Staged Hardware Scope vs. M1 Target:** The M1 planning report targeted a final bare-metal topology of 5 CPU nodes and 2× NVIDIA L40 GPUs (one dedicated to central inference, one shared for student workloads). This M2 milestone deployment runs on the department's currently provisioned 3-node Proxmox topology (1 CPU worker + 1× NVIDIA L40); scaling to additional CPU workers and a second GPU is deferred to subsequent hardware provisioning.
+>
+> **Native Virtualization & Hardware Acceleration:** Compute workers run native Ubuntu 24.04 kernels with cgroup v2 support. The GPU worker features an attached physical datacenter accelerator (NVIDIA L40 48GB) exposed through the NVIDIA Container Toolkit (`runtimeClassName: nvidia`) and shared via 2-way software time-slicing through the NVIDIA Kubernetes Device Plugin (2 logical GPU replicas sharing the physical VRAM pool).
 
 ### 1.2 Kubernetes Volume Architecture
 
@@ -309,7 +311,7 @@ The cluster is divided into four scheduling partitions, each with enforced resou
 
 > **Topology Scheduling & Accelerator Allocation:** Compute workers run across two distinct physical/virtual execution environments: `ai-worker1` (8-core CPU node) and `ai-sandbox-gpu-vm` (16-core GPU node with NVIDIA L40). The controller specifies `DefMemPerCPU=2048` (2 GB per requested CPU core) in `extraConf`, guaranteeing predictable memory sizing when jobs request CPU cores without explicit memory specifications.
 >
-> **Hardware GPU Multi-Tenancy:** The physical NVIDIA L40 (46,068 MiB VRAM) is partitioned via 2-way hardware Time-Slicing (`nvidia.com/gpu: 2`) configured in the Kubernetes device plugin. Compute jobs submitted to `batch-gpu` and `inference` partitions target `slurmd-gpu-0` (pinned to `ai-sandbox-gpu-vm` with `runtimeClassName: nvidia`), ensuring complete hardware acceleration without CPU-based emulation.
+> **Software GPU Time-Slicing:** Because the NVIDIA L40 (Ada Lovelace) does not support hardware MIG partitioning, the physical GPU (46,068 MiB VRAM) is shared via 2-way software time-slicing (`nvidia.com/gpu: 2`) configured in the NVIDIA Kubernetes Device Plugin. Time-slicing switches CUDA contexts in software and does not enforce a hard per-job VRAM cap; concurrent jobs share the full 46,068 MiB memory pool. Compute jobs submitted to `batch-gpu` and `inference` partitions target `slurmd-gpu-0` (pinned to `ai-sandbox-gpu-vm` with `runtimeClassName: nvidia`), ensuring direct GPU execution without CPU-based emulation.
 >
 > **Why preemption is universally disabled (`PreemptMode=OFF`):** In a classroom environment, killing an active Jupyter session destroys all in-memory state — loaded datasets, model weights, and training progress. Instead of preemption, resource contention is managed exclusively through `MaxTRESPerJob` fencing, which prevents any single job from consuming resources beyond its partition ceiling.
 
@@ -360,7 +362,7 @@ Student identity is managed through a centralized NSS (Name Service Switch) syst
 - **Static user database:** Files (`passwd`, `group`, `shadow`) are stored at `/mnt/storage/common/etc/` and mounted read-only into all Slurm daemons via the `extrausers` NSS module.
 - **Slurm accounting accounts:** Project-level accounts (`project1`, `project2`, `project3`) alongside administrative accounts (`default_acct`, `root`) are provisioned into MariaDB via SlurmDBD. Users are partitioned into their respective project accounts:
   - `user1` & `user2` → `project1` (`DefaultQOS=interactive_qos`, QoS: `interactive_qos,batch_cpu_qos,batch_gpu_qos`)
-  - `user3` → `project2` (`DefaultQOS=interactive_qos`, QoS: `interactive_qos,batch_cpu_qos,batch_gpu_qos`)
+  - `user2` & `user3` → `project2` (`DefaultQOS=interactive_qos`, QoS: `interactive_qos,batch_cpu_qos,batch_gpu_qos`)
   - `user4` → `project3` (`DefaultQOS=interactive_qos`, QoS: `interactive_qos,batch_cpu_qos,batch_gpu_qos`)
 - **Administrative users:** `root` and `slurm` are granted `AdminLevel=Admin` with unrestricted access to all QoS policies (`normal`, `interactive_qos`, `batch_cpu_qos`, `batch_gpu_qos`, `inference_qos`).
 - **User seeding:** Test users (`user1`–`user4`) with UIDs 1001–1004 are mapped to project groups (`project1`, `project2`, `project3`), synchronized with the NSS files, and registered in SlurmDBD fair-share associations.
@@ -409,7 +411,7 @@ flowchart LR
 | **Interactive** | OCI (Docker) | Pre-loaded in K3s containerd (`k8s.io` namespace) via authenticated SSH stream | Native Kubernetes pod via `slurm-bridge` on `ai-worker1` | Jupyter, VS Code, Bash terminal sessions |
 | **Batch** | Apptainer SquashFS `.sif` | Direct NFSv4 streaming into Linux kernel page cache | `apptainer exec` inside `slurmd` worker pod on `ai-worker1` | Training scripts, data preprocessing |
 
-**Why DaemonSet pre-pullers were rejected:** Direct containerd injection provides sub-second instantiation without polling external registries. A DaemonSet pre-puller would add unnecessary complexity, waste memory on nodes that never run interactive sessions, and create garbage collection conflicts.
+**Why DaemonSet pre-pullers were rejected (superseding M1):** While the dual-path Apptainer batch model follows the M1 planning spec (hardened from `privileged: true` to `privileged: false` with rootless `proot`), M2 supersedes M1's DaemonSet pre-puller design in favor of direct containerd SSH side-loading (Section 4.4). Direct containerd injection provides sub-second instantiation without polling external registries or exposing an unauthenticated registry on shared VLAN 123, while avoiding extra DaemonSet memory overhead and garbage collection conflicts.
 
 ### 4.2 Interactive OCI Images
 
@@ -508,9 +510,9 @@ All shared data resides under `/mnt/storage/` (backed by the dedicated 200 GB vi
 │   ├── vision/                     root:root  755    (MNIST, CIFAR-10)
 │   └── nlp/                        root:root  755    (IMDb, SQuAD)
 ├── projects/                       root:root  755
-│   ├── project1/                   1001:1001  700    (Private workspace)
-│   ├── project2/                   1002:1002  700    (Private workspace)
-│   └── project3/                   1004:1004  700    (Private workspace)
+│   ├── project1/                   1001:2001  2770   (Collaborative workspace, setgid)
+│   ├── project2/                   1002:2002  2770   (Collaborative workspace, setgid)
+│   └── project3/                   1004:2003  2770   (Collaborative workspace, setgid)
 ├── scratch/                        root:root  1777   (Ephemeral temp space)
 └── registry/                       root:root  755    (OCI registry blobs)
 ```
@@ -522,7 +524,7 @@ The model repository uses a dual-tier caching strategy to eliminate redundant do
 | Tier | Path | Owner | Permissions | Purpose |
 | :--- | :--- | :--- | :--- | :--- |
 | **Central (Read-Only)** | `/mnt/storage/models/huggingface/hub/` | `root:root` | `755` (dirs), `644` (files) | Pre-loaded shared models — all students read from here |
-| **Private (Read-Write)** | `/mnt/storage/projects/<project>/.cache/huggingface/` | `<uid>:<uid>` | `700` | Student-specific model downloads (fallback when model not in central cache) |
+| **Private (Read-Write)** | `/mnt/storage/projects/<project>/.cache/huggingface/` | `<uid>:<project_gid>` | `2770` | Student-specific model downloads (fallback when model not in central cache) |
 
 **Pre-loaded model inventory:**
 
@@ -553,13 +555,13 @@ Pre-loaded datasets are stored in `/mnt/storage/datasets/` and are read-only for
 
 Each project gets an isolated private directory under `/mnt/storage/projects/`:
 
-| Directory | Owner | Permissions | Members | Home Directory |
+| Directory | Owner (`UID:GID`) | Permissions | Members | Home Directory |
 | :--- | :--- | :--- | :--- | :--- |
-| `projects/project1/` | `1001:1001` | `drwx------` (700) | `user1` (1001), `user2` (1002) | `/mnt/storage/projects/project1` |
-| `projects/project2/` | `1002:1002` | `drwx------` (700) | `user3` (1003) | `/mnt/storage/projects/project2` |
-| `projects/project3/` | `1004:1004` | `drwx------` (700) | `user4` (1004) | `/mnt/storage/projects/project3` |
+| `projects/project1/` | `1001:2001` | `drwxrws---` (`2770`) | `user1` (1001), `user2` (1002) | `/mnt/storage/projects/project1` |
+| `projects/project2/` | `1002:2002` | `drwxrws---` (`2770`) | `user2` (1002), `user3` (1003) | `/mnt/storage/projects/project2` |
+| `projects/project3/` | `1004:2003` | `drwxrws---` (`2770`) | `user4` (1004) | `/mnt/storage/projects/project3` |
 
-The `700` permission mask ensures that only the owning user (or group members via supplementary groups) can access the directory contents. This is enforced at the Linux kernel level — no application-layer access control is needed.
+The `2770` (`drwxrws---`) permission mask with the POSIX setgid bit grants full read/write/execute access to the owning user and all members of the project's shared group (e.g., GID `2001` for `project1`, matching Section 4.6), ensures newly created files inherit the project GID, and denies access to all other users (`---`). This is enforced at the Linux kernel level — no application-layer access control is needed.
 
 ### 5.5 Ephemeral Scratch Space
 
@@ -780,11 +782,11 @@ Each application has a `manifest.yaml` specifying its container image, startup c
 The backend deployment across Work Packages WP3-1-4 through WP3-1-8 is fully established, operational, and verified across the Computer Engineering Department's infrastructure:
 
 1. **Slinky as the Unified Heterogeneous Orchestrator** — Slurm-on-Kubernetes runs with automated bootstrap, MariaDB accounting, and disaster recovery across a 3-node topology: `ai-control` (control plane & storage), `ai-worker1` (CPU compute), and `ai-sandbox-gpu-vm` (hardware-accelerated GPU compute).
-2. **Four-Partition Scheduling with GPU Hardware Acceleration** — The `interactive`, `batch-cpu`, `batch-gpu`, and `inference` partitions enforce strict per-job resource ceilings via `MaxTRESPerJob` and QoS policies, supported by `DefMemPerCPU=2048`. The physical NVIDIA L40 (46,068 MiB VRAM) is partitioned via 2-way hardware time-slicing (`nvidia.com/gpu: 2`), enabling concurrent hardware acceleration for Slurm compute jobs (`slurmd-gpu-0` with `runtimeClassName: nvidia`) and interactive workloads.
+2. **Four-Partition Scheduling with GPU Acceleration** — The `interactive`, `batch-cpu`, `batch-gpu`, and `inference` partitions enforce strict per-job resource ceilings via `MaxTRESPerJob` and QoS policies, supported by `DefMemPerCPU=2048`. The physical NVIDIA L40 (46,068 MiB VRAM) is shared via 2-way software time-slicing (`nvidia.com/gpu: 2`, shared VRAM pool without hardware MIG isolation), enabling concurrent GPU access for Slurm compute jobs (`slurmd-gpu-0` with `runtimeClassName: nvidia`) and interactive workloads.
 3. **Dual-Path Container Architecture with Zero-Registry Delivery** — Interactive sessions run as OCI containers side-loaded directly into K3s containerd via authenticated SSH stream, while batch workloads stream Apptainer `.sif` images directly from NFS into Linux kernel page cache. The `libnss-extrausers` NSS module ensures seamless POSIX identity resolution.
 4. **Structured Multi-Tenant Storage with Dual-Tier Caching** — Central read-only caches (`HF_HUB_CACHE`, curated datasets) eliminate duplicate model downloads, while private student workspaces (`projects/<project>`) and sticky-bit scratch space (`1777`) enforce POSIX data separation across the 200 GB NFSv4 filesystem exported across all worker nodes.
 5. **Defense-in-Depth Network Security** — UFW host-level firewalling on VLAN 123, zero-trust default-deny NetworkPolicies with RFC 1918 egress blocking, namespace-scoped RBAC, disabled ServiceAccount token mounting, and Traefik TLS termination safeguard cluster infrastructure against untrusted student code.
-6. **Comprehensive Automated & Manual Verification** — The cluster has been validated end-to-end using the unified test suite [`scripts/verify-backend-complete.sh`](file:///home/khemi/workspace/ai_sandbox/scripts/verify-backend-complete.sh) across 7 stages (31 checks executed, 30 passing checks with 0 failures) and documented in the copy-paste manual runbook [`docs/BACKEND_VERIFICATION_RUNBOOK.md`](file:///home/khemi/workspace/ai_sandbox/docs/BACKEND_VERIFICATION_RUNBOOK.md).
+6. **Comprehensive Automated & Manual Verification** — The cluster has been validated end-to-end using the unified test suite [`scripts/verify-backend-complete.sh`](file:///home/khemi/workspace/ai_sandbox/scripts/verify-backend-complete.sh) across 7 stages (31 checks executed: 30 passed, 1 warning for the pending vLLM inference pod blocked on host CPU passthrough, and 0 failures) and documented in the copy-paste manual runbook [`docs/BACKEND_VERIFICATION_RUNBOOK.md`](file:///home/khemi/workspace/ai_sandbox/docs/BACKEND_VERIFICATION_RUNBOOK.md).
 7. **Infrastructure Advisory on Central LLM Inference** — Physical GPU operation, NVML querying, and Slurm hardware-accelerated job dispatch are 100% verified. As documented in [`docs/GPU_VLLM_INCIDENT_REPORT.md`](file:///home/khemi/workspace/ai_sandbox/docs/GPU_VLLM_INCIDENT_REPORT.md), standalone vLLM container startup requires the hypervisor administrator to apply host CPU passthrough (`-cpu host` / `q35`) via a cold power cycle to expose AVX/AVX2 vector instructions required by deep learning runtime libraries.
 
 All core configurations are locked, verified, and ready for production handoff to the Jules application implementation phase.
