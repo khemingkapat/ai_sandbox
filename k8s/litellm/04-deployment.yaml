@@ -81,6 +81,28 @@ spec:
           value: "true"
         - name: LITELLM_MODE
           value: "PRODUCTION"
+        - name: PYTHONPATH
+          value: "/app"
+        - name: PHOENIX_COLLECTOR_ENDPOINT
+          value: "http://phoenix.monitoring.svc.cluster.local:6006/v1/traces"
+        - name: PHOENIX_PROJECT_NAME
+          value: "ai-sandbox-llm"
+        - name: PHOENIX_HASH_USER_ID
+          value: "false"
+        - name: PHOENIX_HIGH_LATENCY_MS
+          value: "15000"
+        - name: PHOENIX_ADMIN_SECRET
+          valueFrom:
+            secretKeyRef:
+              name: litellm-phoenix-secret
+              key: PHOENIX_ADMIN_SECRET
+              optional: true
+        - name: PHOENIX_USER_HASH_SALT
+          valueFrom:
+            secretKeyRef:
+              name: litellm-phoenix-secret
+              key: PHOENIX_USER_HASH_SALT
+              optional: true
         - name: DATABASE_URL
           valueFrom:
             secretKeyRef:
@@ -131,6 +153,10 @@ spec:
         - name: litellm-config
           mountPath: /app/config.yaml
           subPath: config.yaml
+          readOnly: true
+        - name: litellm-config
+          mountPath: /app/phoenix_callback.py
+          subPath: phoenix_callback.py
           readOnly: true
       volumes:
       - name: litellm-config

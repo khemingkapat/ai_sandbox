@@ -38,6 +38,14 @@ data:
           rule: "PathPrefix(`/grafana`)"
           service: grafana-backend
           priority: 50
+        phoenix:
+          entryPoints:
+            - websecure
+          rule: "PathPrefix(`/phoenix`)"
+          service: phoenix-backend
+          priority: 50
+          middlewares:
+            - phoenix-stripprefix
         mlflow:
           entryPoints:
             - web
@@ -89,6 +97,10 @@ data:
           loadBalancer:
             servers:
               - url: "http://kube-prometheus-stack-grafana.monitoring.svc.cluster.local:80"
+        phoenix-backend:
+          loadBalancer:
+            servers:
+              - url: "http://phoenix.monitoring.svc.cluster.local:6006"
       middlewares:
         deny-all:
           ipAllowList:
@@ -103,6 +115,10 @@ data:
           stripPrefix:
             prefixes:
               - "/qdrant"
+        phoenix-stripprefix:
+          stripPrefix:
+            prefixes:
+              - "/phoenix"
         security-headers:
           headers:
             contentTypeNosniff: true

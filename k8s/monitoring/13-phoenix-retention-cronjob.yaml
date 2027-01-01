@@ -1,0 +1,73 @@
+# Daily bounded retention & storage-cap pruning CronJob for Arize Phoenix (WP13-E)
+# Single bounded pass per run:
+#   1. Delete traces older than 180 days.
+#   2. If pg_database_size > 80% of 15Gi (12884901888 bytes), delete oldest 20% in one statement.
+#   3. Run non-locking VACUUM ANALYZE (never VACUUM FULL).
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: phoenix-retention-prune
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: phoenix-retention-prune
+    app.kubernetes.io/part-of: observability
+spec:
+  schedule: "15 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 1
+  jobTemplate:
+    spec:
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: phoenix-retention-prune
+            app.kubernetes.io/part-of: observability
+        spec:
+          restartPolicy: OnFailure
+          nodeSelector:
+            kubernetes.io/hostname: ai-worker1
+          tolerations:
+            - key: "slinky.slurm.net/managed-node"
+              operator: "Equal"
+              value: "slurm-bridge-scheduler"
+              effect: "NoExecute"
+          containers:
+            - name: prune
+              image: postgres:16-alpine
+              imagePullPolicy: IfNotPresent
+              securityContext:
+                privileged: false
+                allowPrivilegeEscalation: false
+              envFrom:
+                - secretRef:
+                    name: phoenix-postgres-secret
+              env:
+                - name: PGHOST
+                  value: phoenix-postgres.monitoring.svc.cluster.local
+                - name: PGPORT
+                  value: "5432"
+              resources:
+                requests:
+                  cpu: 50m
+                  memory: 64Mi
+                limits:
+                  cpu: 250m
+                  memory: 256Mi
+              command:
+                - /bin/sh
+                - -ec
+              args:
+                - |
+                  export PGPASSWORD="$POSTGRES_PASSWORD"
+                  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+                    "DELETE FROM traces WHERE start_time < NOW() - INTERVAL '180 days';"
+                  DB_SIZE=$(psql -tAc "SELECT pg_database_size(current_database());" -U "$POSTGRES_USER" -d "$POSTGRES_DB" | tr -d '[:space:]')
+                  if [ "${DB_SIZE:-0}" -gt 12884901888 ]; then
+                    psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c \
+                      "DELETE FROM traces WHERE id IN (SELECT id FROM traces ORDER BY start_time ASC LIMIT GREATEST(1, (SELECT COUNT(*) / 5 FROM traces)));"
+                  fi
+                  psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+                    -c "VACUUM ANALYZE traces;" \
+                    -c "VACUUM ANALYZE spans;"

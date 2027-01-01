@@ -1,0 +1,106 @@
+# Dedicated PostgreSQL 16 StatefulSet for Arize Phoenix (WP13-E)
+# Out-of-band Secret required before applying:
+#   kubectl -n monitoring create secret generic phoenix-postgres-secret \
+#     --from-literal=POSTGRES_DB="phoenix" \
+#     --from-literal=POSTGRES_USER="phoenix" \
+#     --from-literal=POSTGRES_PASSWORD="<url-safe-random-password>"
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: phoenix-postgres
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: phoenix-postgres
+    app.kubernetes.io/part-of: observability
+spec:
+  serviceName: phoenix-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: phoenix-postgres
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: phoenix-postgres
+        app.kubernetes.io/part-of: observability
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: ai-worker1
+      tolerations:
+        - key: "slinky.slurm.net/managed-node"
+          operator: "Equal"
+          value: "slurm-bridge-scheduler"
+          effect: "NoExecute"
+      containers:
+        - name: postgres
+          image: postgres:16-alpine
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: false
+            allowPrivilegeEscalation: false
+          ports:
+            - name: postgres
+              containerPort: 5432
+          envFrom:
+            - secretRef:
+                name: phoenix-postgres-secret
+          env:
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 1Gi
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 6
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+            initialDelaySeconds: 30
+            periodSeconds: 15
+            timeoutSeconds: 5
+            failureThreshold: 3
+          volumeMounts:
+            - name: phoenix-postgres-pvc
+              mountPath: /var/lib/postgresql/data
+  volumeClaimTemplates:
+    - metadata:
+        name: phoenix-postgres-pvc
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        storageClassName: local-path
+        resources:
+          requests:
+            storage: 15Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: phoenix-postgres
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/name: phoenix-postgres
+    app.kubernetes.io/part-of: observability
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: phoenix-postgres
+  ports:
+    - name: postgres
+      port: 5432
+      targetPort: 5432
